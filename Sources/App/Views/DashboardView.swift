@@ -28,12 +28,6 @@ struct DashboardView: View {
     @State private var feedbackIsError = false
     @State private var feedbackDismissTask: Task<Void, Never>?
 
-    private let presetColumns = [
-        GridItem(.flexible(), spacing: 10),
-        GridItem(.flexible(), spacing: 10),
-        GridItem(.flexible(), spacing: 10)
-    ]
-
     private var isAlertTimestamp: Bool {
         controller.connectionState == .disconnected && controller.isAutoConnectEnabled
     }
@@ -53,9 +47,9 @@ struct DashboardView: View {
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 16) {
                     deviceHeaderBar
+                    workModeSection
                     heroGlassCard
                     fanChannelsCard
-                    workModeSection
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 16)
@@ -347,43 +341,79 @@ struct DashboardView: View {
 
     private var workModeSection: some View {
         LiquidGlassTile(cornerRadius: 20) {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("工作模式")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(YufengTheme.textSecondary)
-
-                LazyVGrid(columns: presetColumns, spacing: 10) {
-                    ForEach(YufengPresetMode.allGridModes, id: \.self) { mode in
-                        let isSelected = controller.latestTelemetry?.presetMode == mode
-                        Button {
-                            if mode == .custom {
-                                syncDraftFromTelemetry()
-                                customEditorErrorMessage = nil
-                                isCustomEditorPresented = true
-                            } else {
-                                requestProtectedAction(.preset(mode))
-                            }
-                        } label: {
-                            Text(mode.displayName)
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(isSelected ? YufengTheme.backgroundBottom : YufengTheme.textPrimary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 12)
-                                .padding(.horizontal, 6)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .fill(isSelected ? YufengTheme.tempLow : Color.white.opacity(0.06))
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(controller.isSendingCommand)
-                    }
+            HStack(spacing: 10) {
+                VStack(spacing: 10) {
+                    presetModeButton(.silent, title: "静音", icon: "speaker.slash.fill")
+                    presetModeButton(.performance, title: "暴力", icon: "flame.fill")
                 }
+                .frame(maxWidth: .infinity)
+
+                VStack(spacing: 10) {
+                    presetModeButton(.balanced, title: "均衡", icon: "gauge.medium")
+                    presetModeButton(.turbo, title: "转把", icon: "speedometer")
+                }
+                .frame(maxWidth: .infinity)
+
+                customModeButton
+                    .frame(maxWidth: .infinity)
             }
-            .padding(16)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(14)
         }
+    }
+
+    private func presetModeButton(_ mode: YufengPresetMode, title: String, icon: String) -> some View {
+        let isSelected = controller.latestTelemetry?.presetMode == mode
+        return Button {
+            requestProtectedAction(.preset(mode))
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 13, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 14, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(isSelected ? YufengTheme.backgroundBottom : YufengTheme.textPrimary)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+            .padding(.horizontal, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(isSelected ? YufengTheme.tempLow : Color.white.opacity(0.06))
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(controller.isSendingCommand)
+    }
+
+    private var customModeButton: some View {
+        let currentMode = controller.latestTelemetry?.presetMode
+        let isSelected = currentMode == .custom || currentMode == .waterTurbo
+        return Button {
+            syncDraftFromTelemetry()
+            customEditorErrorMessage = nil
+            isCustomEditorPresented = true
+        } label: {
+            VStack(spacing: 6) {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 16, weight: .semibold))
+                Text("自定义")
+                    .font(.system(size: 14, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(isSelected ? YufengTheme.backgroundBottom : YufengTheme.textPrimary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.horizontal, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(isSelected ? YufengTheme.tempLow : Color.white.opacity(0.06))
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(controller.isSendingCommand)
     }
 
     private func thresholdPill(label: String, value: String) -> some View {
