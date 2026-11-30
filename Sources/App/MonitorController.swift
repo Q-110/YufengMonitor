@@ -31,7 +31,6 @@ final class MonitorController: ObservableObject {
     @Published private(set) var discoveredDevices: [DiscoveredFanDevice] = []
     @Published private(set) var isSendingCommand = false
     @Published var isDevicePickerPresented = false
-    @Published var isTuningSheetPresented = false
 
     private let bleManager = BLEFanManager()
     private let liveActivity = LiveActivityCoordinator()
