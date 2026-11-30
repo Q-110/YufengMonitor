@@ -10,18 +10,11 @@ struct DashboardView: View {
         controller.connectionState == .disconnected && controller.isAutoConnectEnabled
     }
 
-    private var ringSubtitle: String? {
-        switch controller.connectionState {
-        case .connected:
-            return nil
-        case .waiting:
-            return "等待靠近"
-        case .disconnected:
-            guard controller.hasBoundDevice else {
-                return "未绑定"
-            }
-            return controller.isAutoConnectEnabled ? "已断连" : "已释放"
+    private var visibleFanChannelCount: Int {
+        guard let rpms = controller.latestTelemetry?.fanRpms, rpms.count >= 3 else {
+            return 2
         }
+        return rpms[2] > 0 ? 3 : 2
     }
 
     var body: some View {
@@ -35,13 +28,6 @@ struct DashboardView: View {
                     heroGlassCard
                     fanChannelsCard
                     actionControlsSection
-                    if !controller.statusMessage.isEmpty {
-                        Text(controller.statusMessage)
-                            .font(.footnote)
-                            .foregroundStyle(YufengTheme.textSecondary)
-                            .multilineTextAlignment(.center)
-                            .padding(.top, 2)
-                    }
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 16)
@@ -50,6 +36,9 @@ struct DashboardView: View {
         }
         .sheet(isPresented: $controller.isDevicePickerPresented) {
             DevicePickerSheet(controller: controller)
+        }
+        .sheet(isPresented: $controller.isTuningSheetPresented) {
+            FanTuningSheet(controller: controller)
         }
     }
 
@@ -63,10 +52,16 @@ struct DashboardView: View {
                         Circle()
                             .fill(statusDotColor)
                             .frame(width: 8, height: 8)
-                        Text(controller.boundDeviceName ?? "点击绑定誉风风扇")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(YufengTheme.textPrimary)
-                            .lineLimit(1)
+                        if let boundName = controller.boundDeviceName {
+                            Text(boundName)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(YufengTheme.textPrimary)
+                                .lineLimit(1)
+                        } else {
+                            Image(systemName: "plus")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(YufengTheme.textPrimary)
+                        }
                         Image(systemName: "chevron.right")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(YufengTheme.textSecondary)
@@ -76,6 +71,7 @@ struct DashboardView: View {
                 }
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(controller.boundDeviceName ?? "选择设备")
 
             Spacer()
 
@@ -96,7 +92,7 @@ struct DashboardView: View {
                     TemperatureGaugeRing(
                         tempC: controller.latestTelemetry?.controllerTempC,
                         warnTempC: controller.latestTelemetry?.warnTempC ?? 75,
-                        subtitle: ringSubtitle,
+                        subtitle: nil,
                         diameter: 126,
                         lineWidth: 11
                     )
@@ -107,6 +103,7 @@ struct DashboardView: View {
                         )
                         .monospacedDigit()
                         .lineLimit(1)
+                        .frame(minHeight: 20)
                 }
                 .frame(maxWidth: .infinity)
 
@@ -114,27 +111,20 @@ struct DashboardView: View {
                     HStack(spacing: 10) {
                         metricTile(
                             icon: "wind",
-                            value: controller.latestTelemetry.map { "\($0.fanDutyPercent)%" } ?? "--%",
+                            value: controller.latestTelemetry.map { "\($0.fanDutyPercent)%" } ?? "",
                             tint: YufengTheme.tempLow
                         )
                         metricTile(
                             icon: "fanblades.fill",
-                            value: controller.latestTelemetry.map { YufengFormatter.rpmText($0.peakFanRpm) } ?? "--",
+                            value: controller.latestTelemetry.map { YufengFormatter.rpmText($0.peakFanRpm) } ?? "",
                             tint: YufengTheme.tempNormal
                         )
                     }
-                    HStack(spacing: 10) {
-                        metricTile(
-                            icon: "slider.horizontal.3",
-                            value: controller.latestTelemetry?.presetMode.displayName ?? "--",
-                            tint: YufengTheme.textPrimary
-                        )
-                        metricTile(
-                            icon: "dot.radiowaves.left.and.right",
-                            value: controller.isAutoConnectEnabled ? "自动连" : "已释放",
-                            tint: controller.isAutoConnectEnabled ? YufengTheme.tempNormal : YufengTheme.timestampAlert
-                        )
-                    }
+                    metricTile(
+                        icon: "gauge.medium",
+                        value: controller.latestTelemetry?.presetMode.displayName ?? "",
+                        tint: YufengTheme.textPrimary
+                    )
                 }
                 .frame(maxWidth: .infinity)
             }
@@ -162,24 +152,27 @@ struct DashboardView: View {
 
     private var fanChannelsCard: some View {
         let rpms = controller.latestTelemetry?.fanRpms ?? [0, 0, 0]
+        let hasTelemetry = controller.latestTelemetry != nil
         return LiquidGlassTile(cornerRadius: 20) {
             VStack(spacing: 12) {
                 HStack(spacing: 10) {
-                    ForEach(0..<3, id: \.self) { index in
+                    ForEach(0..<visibleFanChannelCount, id: \.self) { index in
                         let rpmValue = index < rpms.count ? rpms[index] : 0
                         VStack(spacing: 4) {
                             Text("风扇 \(index + 1)")
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(YufengTheme.textSecondary)
-                            Text(controller.latestTelemetry == nil ? "--" : "\(rpmValue)")
+                            Text(hasTelemetry ? "\(rpmValue)" : "")
                                 .font(.system(size: 17, weight: .bold, design: .rounded))
                                 .foregroundStyle(YufengTheme.textPrimary)
                                 .monospacedDigit()
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.75)
-                            Text("RPM")
+                                .frame(minHeight: 22)
+                            Text(hasTelemetry ? "RPM" : "")
                                 .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(YufengTheme.textSecondary.opacity(0.8))
+                                .frame(minHeight: 13)
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
@@ -222,67 +215,51 @@ struct DashboardView: View {
     }
 
     private var actionControlsSection: some View {
-        VStack(spacing: 10) {
+        HStack(spacing: 12) {
             if controller.isAutoConnectEnabled {
                 Button {
                     controller.releaseBluetooth()
                 } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "power")
-                            .font(.system(size: 18, weight: .semibold))
-                        Text("释放蓝牙（切微信调参）")
-                            .font(.system(size: 16, weight: .bold))
-                    }
-                    .foregroundStyle(Color.white)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 15)
-                    .background(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .fill(YufengTheme.tempHigh.opacity(0.85))
-                    )
+                    Image(systemName: "power")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(Color.white)
+                        .frame(maxWidth: .infinity, minHeight: 54)
+                        .background(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .fill(YufengTheme.tempHigh.opacity(0.85))
+                        )
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("释放蓝牙")
             } else {
                 Button {
                     controller.enableAutoConnect()
                 } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "dot.radiowaves.left.and.right")
-                            .font(.system(size: 18, weight: .semibold))
-                        Text("重新连接")
-                            .font(.system(size: 16, weight: .bold))
-                    }
-                    .foregroundStyle(YufengTheme.backgroundBottom)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 15)
-                    .background(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .fill(YufengTheme.tempLow)
-                    )
+                    Image(systemName: "antenna.radiowaves.left.and.right")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(YufengTheme.backgroundBottom)
+                        .frame(maxWidth: .infinity, minHeight: 54)
+                        .background(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .fill(YufengTheme.tempLow)
+                        )
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("重新连接")
             }
 
             Button {
-                if controller.isLiveActivityActive {
-                    controller.stopLiveActivity()
-                } else {
-                    controller.startLiveActivity()
-                }
+                controller.isTuningSheetPresented = true
             } label: {
-                LiquidGlassTile(cornerRadius: 14) {
-                    HStack(spacing: 8) {
-                        Image(systemName: controller.isLiveActivityActive ? "xmark.circle" : "rectangle.topthird.inset.filled")
-                            .font(.system(size: 15, weight: .semibold))
-                        Text(controller.isLiveActivityActive ? "关闭灵动岛" : "开启灵动岛")
-                            .font(.system(size: 15, weight: .semibold))
-                    }
-                    .foregroundStyle(controller.isLiveActivityActive ? YufengTheme.textPrimary : YufengTheme.tempLow)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 13)
+                LiquidGlassTile(cornerRadius: 16) {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(YufengTheme.textPrimary)
+                        .frame(maxWidth: .infinity, minHeight: 54)
                 }
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("参数设置")
         }
     }
 
@@ -299,7 +276,7 @@ struct DashboardView: View {
 
     private var timestampDisplay: String {
         guard let lastUpdatedAt = controller.lastUpdatedAt else {
-            return "--:--"
+            return ""
         }
         return YufengFormatter.timestampText(lastUpdatedAt)
     }

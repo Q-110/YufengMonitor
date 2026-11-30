@@ -2,6 +2,16 @@ import CoreBluetooth
 import Foundation
 
 /**
+ * 调参指令执行结果
+ */
+enum TuningCommandResult: Equatable {
+    case success(String)
+    case locked
+    case unsupported
+    case failed(String)
+}
+
+/**
  * 协调蓝牙管理器与灵动岛实时活动的主状态控制器
  */
 @MainActor
@@ -15,20 +25,34 @@ final class MonitorController: ObservableObject {
     @Published private(set) var isAutoConnectEnabled = false
     @Published private(set) var latestTelemetry: YufengTelemetry?
     @Published private(set) var lastUpdatedAt: Date?
+    @Published private(set) var lockStatus: YufengLockAck?
+    @Published private(set) var isEmergencyStopActive = false
     @Published private(set) var isScanning = false
     @Published private(set) var discoveredDevices: [DiscoveredFanDevice] = []
-    @Published private(set) var statusMessage = ""
-    @Published private(set) var isLiveActivityActive = false
+    @Published private(set) var isSendingCommand = false
     @Published var isDevicePickerPresented = false
+    @Published var isTuningSheetPresented = false
 
     private let bleManager = BLEFanManager()
     private let liveActivity = LiveActivityCoordinator()
+
+    var isDeviceLocked: Bool {
+        lockStatus == .locked
+    }
 
     private init() {
         bindCallbacks()
         liveActivity.restoreExistingIfNeeded()
         syncFromBLE()
-        isLiveActivityActive = liveActivity.isRunning
+        ensureLiveActivityRunning()
+    }
+
+    /**
+     * 前台激活时自动补起或同步灵动岛
+     */
+    func handleAppDidBecomeActive() {
+        liveActivity.restoreExistingIfNeeded()
+        ensureLiveActivityRunning()
     }
 
     /**
@@ -43,17 +67,15 @@ final class MonitorController: ObservableObject {
             releaseBluetooth()
         case "connect", "start":
             enableAutoConnect()
-        case "live-start":
-            startLiveActivity()
-        case "live-stop":
-            stopLiveActivity()
+        case "open":
+            ensureLiveActivityRunning()
         default:
             break
         }
     }
 
     /**
-     * 恢复常驻靠近自动连接
+     * 恢复常驻靠近自动连接并自动开启灵动岛
      */
     func enableAutoConnect() {
         guard bleManager.hasBoundDevice else {
@@ -62,6 +84,7 @@ final class MonitorController: ObservableObject {
         }
         bleManager.enableAutoConnect()
         syncFromBLE()
+        ensureLiveActivityRunning()
     }
 
     /**
@@ -70,49 +93,154 @@ final class MonitorController: ObservableObject {
     func releaseBluetooth() {
         bleManager.releaseBluetooth()
         syncFromBLE()
-        isLiveActivityActive = false
         Task {
             await liveActivity.endAll(finalState: nil)
         }
     }
 
     /**
-     * 在前台手动开启灵动岛监控卡片 若蓝牙已释放则顺带恢复自动连接
+     * 在已绑定且处于常驻连接模式时自动维持灵动岛开启
      */
-    func startLiveActivity() {
-        guard bleManager.hasBoundDevice else {
-            isDevicePickerPresented = true
+    func ensureLiveActivityRunning() {
+        guard bleManager.hasBoundDevice && bleManager.isAutoConnectEnabled else {
             return
         }
-        let deviceName = bleManager.boundDeviceName ?? "誉风风扇"
-        if !bleManager.isAutoConnectEnabled {
-            bleManager.enableAutoConnect()
-        }
-        syncFromBLE()
-
+        let deviceName = bleManager.boundDeviceName ?? YufengProtocolSpec.defaultNamePrefix
         let initialState = YufengFanAttributes.ContentState.from(
             telemetry: bleManager.latestTelemetry,
             connectionState: bleManager.connectionState,
             updatedAt: bleManager.lastUpdatedAt ?? Date()
         )
         Task {
-            do {
-                try await liveActivity.start(deviceName: deviceName, initialState: initialState)
-                isLiveActivityActive = true
-            } catch {
-                statusMessage = error.localizedDescription
-                isLiveActivityActive = liveActivity.isRunning
-            }
+            try? await liveActivity.start(deviceName: deviceName, initialState: initialState)
         }
     }
 
     /**
-     * 仅关闭灵动岛卡片 蓝牙继续保持后台自动连接
+     * 切换官方预设档位
      */
-    func stopLiveActivity() {
-        isLiveActivityActive = false
-        Task {
-            await liveActivity.endAll(finalState: nil)
+    func applyPreset(_ preset: YufengPresetMode) async -> TuningCommandResult {
+        guard let config = YufengFanConfig.preset(preset) else {
+            return .failed("无效预设")
+        }
+        return await sendConfigCommand(config, clearEmergency: true, successLabel: preset.displayName)
+    }
+
+    /**
+     * 下发自定义温控参数
+     */
+    func applyCustomConfig(_ config: YufengFanConfig) async -> TuningCommandResult {
+        await sendConfigCommand(config, clearEmergency: true, successLabel: "参数已下发")
+    }
+
+    /**
+     * 切换一键关停或恢复关停前配置
+     */
+    func toggleEmergencyStop() async -> TuningCommandResult {
+        if let original = bleManager.emergencyOriginalConfig {
+            return await sendConfigCommand(original, clearEmergency: true, successLabel: "已恢复设置")
+        }
+        guard connectionState == .connected, let telemetry = latestTelemetry else {
+            return .failed("设备未连接")
+        }
+        let snapshot = YufengFanConfig(from: telemetry)
+        let result = await sendConfigCommand(.emergencyStop, clearEmergency: false, successLabel: "已关停")
+        if case .success = result {
+            bleManager.saveEmergencyOriginalConfig(snapshot)
+        }
+        return result
+    }
+
+    /**
+     * 发送密码解锁设备
+     */
+    func unlockDevice(password: Int) async -> TuningCommandResult {
+        guard !isSendingCommand else {
+            return .failed("指令发送中")
+        }
+        let payload: Data
+        do {
+            payload = try YufengProtocolSpec.encodeUnlockCommand(password)
+        } catch {
+            return .failed(error.localizedDescription)
+        }
+        isSendingCommand = true
+        defer { isSendingCommand = false }
+
+        switch await bleManager.sendCommand(payload) {
+        case .unlocked:
+            syncFromBLE()
+            return .success("已解锁")
+        case .locked:
+            syncFromBLE()
+            return .failed("密码错误")
+        case .timeout:
+            return .unsupported
+        case .notConnected:
+            return .failed("设备未连接")
+        }
+    }
+
+    /**
+     * 修改控制盒蓝牙广播名称后缀
+     */
+    func renameDevice(suffix: String) async -> TuningCommandResult {
+        guard !isSendingCommand else {
+            return .failed("指令发送中")
+        }
+        let payload: Data
+        do {
+            payload = try YufengProtocolSpec.encodeRenameCommand(suffix: suffix)
+        } catch {
+            return .failed(error.localizedDescription)
+        }
+        isSendingCommand = true
+        defer { isSendingCommand = false }
+
+        switch await bleManager.sendCommand(payload) {
+        case .unlocked:
+            let updatedName = (YufengProtocolSpec.defaultNamePrefix + suffix).trimmingCharacters(in: .whitespaces)
+            bleManager.updateBoundDeviceName(updatedName)
+            syncFromBLE()
+            ensureLiveActivityRunning()
+            return .success("改名成功")
+        case .locked:
+            syncFromBLE()
+            return .locked
+        case .timeout:
+            return .unsupported
+        case .notConnected:
+            return .failed("设备未连接")
+        }
+    }
+
+    /**
+     * 设置或清除设备访问密码
+     */
+    func setPassword(_ password: Int) async -> TuningCommandResult {
+        guard !isSendingCommand else {
+            return .failed("指令发送中")
+        }
+        let payload: Data
+        do {
+            payload = try YufengProtocolSpec.encodeSetPasswordCommand(password)
+        } catch {
+            return .failed(error.localizedDescription)
+        }
+        isSendingCommand = true
+        defer { isSendingCommand = false }
+
+        switch await bleManager.sendCommand(payload) {
+        case .unlocked:
+            syncFromBLE()
+            return .success(password == 0 ? "已取消密码" : "密码已更新")
+        case .locked:
+            syncFromBLE()
+            return .locked
+        case .timeout:
+            return .unsupported
+        case .notConnected:
+            return .failed("设备未连接")
         }
     }
 
@@ -130,14 +258,46 @@ final class MonitorController: ObservableObject {
         bleManager.bindDevice(device)
         isDevicePickerPresented = false
         syncFromBLE()
+        ensureLiveActivityRunning()
     }
 
     func unbindDevice() {
         bleManager.clearBoundDevice()
-        isLiveActivityActive = false
         syncFromBLE()
         Task {
             await liveActivity.endAll(finalState: nil)
+        }
+    }
+
+    private func sendConfigCommand(
+        _ config: YufengFanConfig,
+        clearEmergency: Bool,
+        successLabel: String
+    ) async -> TuningCommandResult {
+        guard !isSendingCommand else {
+            return .failed("指令发送中")
+        }
+        let payload: Data
+        do {
+            payload = try YufengProtocolSpec.encodeConfigCommand(config)
+        } catch {
+            return .failed(error.localizedDescription)
+        }
+        isSendingCommand = true
+        defer { isSendingCommand = false }
+
+        switch await bleManager.sendCommand(payload) {
+        case .unlocked, .timeout:
+            if clearEmergency && bleManager.isEmergencyStopActive {
+                bleManager.saveEmergencyOriginalConfig(nil)
+            }
+            syncFromBLE()
+            return .success(successLabel)
+        case .locked:
+            syncFromBLE()
+            return .locked
+        case .notConnected:
+            return .failed("设备未连接")
         }
     }
 
@@ -159,7 +319,6 @@ final class MonitorController: ObservableObject {
                 }
                 self.latestTelemetry = telemetry
                 self.lastUpdatedAt = timestamp
-                self.isLiveActivityActive = self.liveActivity.isRunning
                 if self.liveActivity.isRunning {
                     let contentState = YufengFanAttributes.ContentState.from(
                         telemetry: telemetry,
@@ -176,7 +335,6 @@ final class MonitorController: ObservableObject {
                     return
                 }
                 self.connectionState = newState
-                self.isLiveActivityActive = self.liveActivity.isRunning
                 if self.liveActivity.isRunning {
                     let contentState = YufengFanAttributes.ContentState.from(
                         telemetry: self.bleManager.latestTelemetry,
@@ -197,8 +355,8 @@ final class MonitorController: ObservableObject {
         isAutoConnectEnabled = bleManager.isAutoConnectEnabled
         latestTelemetry = bleManager.latestTelemetry
         lastUpdatedAt = bleManager.lastUpdatedAt
+        lockStatus = bleManager.lockStatus
+        isEmergencyStopActive = bleManager.isEmergencyStopActive
         isScanning = bleManager.isScanning
-        statusMessage = bleManager.statusMessage
-        isLiveActivityActive = liveActivity.isRunning
     }
 }

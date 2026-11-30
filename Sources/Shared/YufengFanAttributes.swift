@@ -66,7 +66,7 @@ public struct YufengFanAttributes: ActivityAttributes {
                 fanRpms: telemetry?.fanRpms ?? [0, 0, 0],
                 fanDutyPercent: telemetry?.fanDutyPercent ?? 0,
                 warnTempC: telemetry?.warnTempC ?? 75,
-                workMode: telemetry?.presetMode.displayName ?? "--",
+                workMode: telemetry?.presetMode.displayName ?? "",
                 connectionState: connectionState,
                 updatedAt: updatedAt
             )
@@ -98,14 +98,14 @@ public enum YufengFormatter {
 
     public static func temperatureText(_ tempC: Double?) -> String {
         guard let tempC else {
-            return "--.-°"
+            return ""
         }
         return String(format: "%.1f°", tempC)
     }
 
     public static func compactTemperatureText(_ tempC: Double?) -> String {
         guard let tempC else {
-            return "--°"
+            return ""
         }
         return String(format: "%.0f°", tempC)
     }

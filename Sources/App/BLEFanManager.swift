@@ -20,6 +20,16 @@ enum BLEOperatingMode: Equatable {
 }
 
 /**
+ * BLE 写指令短应答结果
+ */
+enum BLECommandResponse: Equatable, Sendable {
+    case unlocked
+    case locked
+    case timeout
+    case notConnected
+}
+
+/**
  * 誉风土豆风扇 CoreBluetooth 管理器 负责常驻靠近自动回连 手动释放与后台状态恢复
  */
 final class BLEFanManager: NSObject {
@@ -29,9 +39,11 @@ final class BLEFanManager: NSObject {
         static let cachedTelemetry = "yufeng.cachedTelemetry"
         static let cachedUpdatedAt = "yufeng.cachedUpdatedAt"
         static let autoConnectEnabled = "yufeng.autoConnectEnabled"
+        static let emergencyOriginalConfig = "yufeng.emergencyOriginalConfig"
     }
 
     static let restoreIdentifier = "com.yufengmonitor.central"
+    static let defaultCommandTimeoutSeconds: TimeInterval = 0.5
 
     private let serviceUUID = CBUUID(string: YufengProtocolSpec.serviceUUIDShort)
     private let notifyUUID = CBUUID(string: YufengProtocolSpec.notifyCharacteristicUUIDShort)
@@ -47,6 +59,8 @@ final class BLEFanManager: NSObject {
     private var keepAliveTimer: Timer?
     private var pendingScanAfterPowerOn = false
     private var pendingScanConnectAfterPowerOn = false
+    private var pendingCommandContinuation: CheckedContinuation<BLECommandResponse, Never>?
+    private var pendingCommandTimeoutTask: Task<Void, Never>?
 
     private(set) var bluetoothState: CBManagerState = .unknown
     private(set) var operatingMode: BLEOperatingMode = .released
@@ -56,6 +70,7 @@ final class BLEFanManager: NSObject {
     private(set) var latestTelemetry: YufengTelemetry?
     private(set) var lastUpdatedAt: Date?
     private(set) var lockStatus: YufengLockAck?
+    private(set) var emergencyOriginalConfig: YufengFanConfig?
     private(set) var isScanning = false
     private(set) var statusMessage = ""
 
@@ -95,6 +110,10 @@ final class BLEFanManager: NSObject {
 
     var isAutoConnectEnabled: Bool {
         operatingMode == .autoConnect
+    }
+
+    var isEmergencyStopActive: Bool {
+        emergencyOriginalConfig != nil
     }
 
     /**
@@ -157,11 +176,64 @@ final class BLEFanManager: NSObject {
         boundPeripheralID = nil
         boundDeviceName = nil
         activePeripheral = nil
+        lockStatus = nil
+        emergencyOriginalConfig = nil
         UserDefaults.standard.removeObject(forKey: StorageKey.boundUUID)
         UserDefaults.standard.removeObject(forKey: StorageKey.boundName)
         UserDefaults.standard.removeObject(forKey: StorageKey.autoConnectEnabled)
+        UserDefaults.standard.removeObject(forKey: StorageKey.emergencyOriginalConfig)
         statusMessage = "已解除设备绑定"
         notifyStateChanged()
+    }
+
+    /**
+     * 更新本地记录的绑定设备名称
+     */
+    func updateBoundDeviceName(_ name: String) {
+        boundDeviceName = name
+        UserDefaults.standard.set(name, forKey: StorageKey.boundName)
+        notifyStateChanged()
+    }
+
+    /**
+     * 持久化或清除一键关停前的原始配置
+     */
+    func saveEmergencyOriginalConfig(_ config: YufengFanConfig?) {
+        emergencyOriginalConfig = config
+        let defaults = UserDefaults.standard
+        if let config, let encoded = try? JSONEncoder().encode(config) {
+            defaults.set(encoded, forKey: StorageKey.emergencyOriginalConfig)
+        } else {
+            defaults.removeObject(forKey: StorageKey.emergencyOriginalConfig)
+        }
+        notifyStateChanged()
+    }
+
+    /**
+     * 向 FFF2 写入指令并等待 FFF1 短应答 超时用于兼容旧版硬件
+     */
+    @MainActor
+    func sendCommand(_ data: Data, timeout: TimeInterval = BLEFanManager.defaultCommandTimeoutSeconds) async -> BLECommandResponse {
+        guard let peripheral = activePeripheral,
+              peripheral.state == .connected,
+              let writeChar = writeCharacteristic else {
+            return .notConnected
+        }
+        finishPendingCommand(with: .timeout)
+
+        let writeType: CBCharacteristicWriteType = writeChar.properties.contains(.write) ? .withResponse : .withoutResponse
+        return await withCheckedContinuation { continuation in
+            pendingCommandContinuation = continuation
+            pendingCommandTimeoutTask = Task { @MainActor [weak self] in
+                let nanoseconds = UInt64(max(0.05, timeout) * 1_000_000_000)
+                try? await Task.sleep(nanoseconds: nanoseconds)
+                guard !Task.isCancelled else {
+                    return
+                }
+                self?.finishPendingCommand(with: .timeout)
+            }
+            peripheral.writeValue(data, for: writeChar, type: writeType)
+        }
     }
 
     /**
@@ -199,6 +271,7 @@ final class BLEFanManager: NSObject {
     func releaseBluetooth() {
         stopScanning()
         stopKeepAliveTimer()
+        finishPendingCommand(with: .notConnected)
         operatingMode = .released
         UserDefaults.standard.set(false, forKey: StorageKey.autoConnectEnabled)
 
@@ -211,6 +284,7 @@ final class BLEFanManager: NSObject {
 
         notifyCharacteristic = nil
         writeCharacteristic = nil
+        lockStatus = nil
         updateConnectionState(.disconnected)
         statusMessage = "已释放蓝牙，可打开微信调参"
         notifyStateChanged()
@@ -229,6 +303,10 @@ final class BLEFanManager: NSObject {
         }
         if let cachedTime = defaults.object(forKey: StorageKey.cachedUpdatedAt) as? Date {
             lastUpdatedAt = cachedTime
+        }
+        if let savedEmergency = defaults.data(forKey: StorageKey.emergencyOriginalConfig),
+           let config = try? JSONDecoder().decode(YufengFanConfig.self, from: savedEmergency) {
+            emergencyOriginalConfig = config
         }
         if boundPeripheralID != nil {
             // 升级兼容 已有绑定设备且未保存过该键时默认开启常驻自动连接
@@ -319,6 +397,16 @@ final class BLEFanManager: NSObject {
         keepAliveTimer = nil
     }
 
+    private func finishPendingCommand(with response: BLECommandResponse) {
+        pendingCommandTimeoutTask?.cancel()
+        pendingCommandTimeoutTask = nil
+        guard let continuation = pendingCommandContinuation else {
+            return
+        }
+        pendingCommandContinuation = nil
+        continuation.resume(returning: response)
+    }
+
     private func updateConnectionState(_ newState: YufengConnectionState) {
         guard connectionState != newState else {
             return
@@ -362,8 +450,10 @@ extension BLEFanManager: CBCentralManagerDelegate {
             }
         case .poweredOff:
             stopKeepAliveTimer()
+            finishPendingCommand(with: .notConnected)
             notifyCharacteristic = nil
             writeCharacteristic = nil
+            lockStatus = nil
             updateConnectionState(.disconnected)
             statusMessage = "手机蓝牙已关闭"
         case .unauthorized:
@@ -464,8 +554,10 @@ extension BLEFanManager: CBCentralManagerDelegate {
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         stopKeepAliveTimer()
+        finishPendingCommand(with: .notConnected)
         notifyCharacteristic = nil
         writeCharacteristic = nil
+        lockStatus = nil
 
         if hasBoundDevice && isAutoConnectEnabled {
             updateConnectionState(.disconnected)
@@ -529,6 +621,7 @@ extension BLEFanManager: CBPeripheralDelegate {
         switch YufengProtocolSpec.decodeFrame(data) {
         case .shortAck(let ack):
             lockStatus = ack
+            finishPendingCommand(with: ack == .unlocked ? .unlocked : .locked)
             notifyStateChanged()
         case .telemetry(let telemetry):
             let now = Date()

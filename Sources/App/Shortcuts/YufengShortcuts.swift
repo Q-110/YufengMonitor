@@ -20,27 +20,12 @@ struct ReleaseBluetoothIntent: AppIntent {
  */
 struct ConnectBluetoothIntent: AppIntent {
     static var title: LocalizedStringResource = "连接誉风蓝牙"
-    static var description = IntentDescription("恢复靠近通电车辆自动连接蓝牙并持续同步温度与转速")
+    static var description = IntentDescription("恢复靠近通电车辆自动连接蓝牙并自动开启灵动岛")
     static var openAppWhenRun: Bool = true
 
     @MainActor
     func perform() async throws -> some IntentResult {
         MonitorController.shared.enableAutoConnect()
-        return .result()
-    }
-}
-
-/**
- * 快捷指令 手动开启誉风灵动岛卡片
- */
-struct StartLiveActivityIntent: AppIntent {
-    static var title: LocalizedStringResource = "开启誉风灵动岛"
-    static var description = IntentDescription("在前台手动开启锁屏与灵动岛温度转速监控卡片")
-    static var openAppWhenRun: Bool = true
-
-    @MainActor
-    func perform() async throws -> some IntentResult {
-        MonitorController.shared.startLiveActivity()
         return .result()
     }
 }
@@ -67,15 +52,6 @@ struct YufengAppShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "连接誉风蓝牙",
             systemImageName: "dot.radiowaves.left.and.right"
-        )
-        AppShortcut(
-            intent: StartLiveActivityIntent(),
-            phrases: [
-                "在\(.applicationName)开启灵动岛",
-                "使用\(.applicationName)看控制器温度"
-            ],
-            shortTitle: "开启誉风灵动岛",
-            systemImageName: "rectangle.topthird.inset.filled"
         )
     }
 }

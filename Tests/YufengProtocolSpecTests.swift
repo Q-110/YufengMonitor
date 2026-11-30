@@ -113,4 +113,154 @@ final class YufengProtocolSpecTests: XCTestCase {
         XCTAssertTrue(YufengProtocolSpec.isPreferredDeviceName("誉风土豆风扇"))
         XCTAssertFalse(YufengProtocolSpec.isPreferredDeviceName("Apple Watch"))
     }
+
+    func testDecodeWaterTurboModeFrame() {
+        let hex = "A5 23 25 3A 50 14 01 E4 01 32 00 58 02 44 02 00 00 9E"
+        let result = YufengProtocolSpec.decodeHexFrame(hex)
+
+        guard case .telemetry(let telemetry) = result else {
+            XCTFail("期望成功解析水冷转把帧，实际结果: \(result)")
+            return
+        }
+
+        XCTAssertEqual(telemetry.controllerTempC, 38.5, accuracy: 0.001)
+        XCTAssertEqual(telemetry.fanDutyPercent, 50)
+        XCTAssertEqual(telemetry.fanRpms, [6000, 5800, 0])
+        XCTAssertEqual(telemetry.initialPowerPercent, 20)
+        XCTAssertEqual(telemetry.controlMode, .turbo)
+        XCTAssertEqual(telemetry.presetMode, .waterTurbo)
+    }
+
+    func testEncodeFivePresetAndEmergencyCommands() throws {
+        XCTAssertEqual(
+            try YufengProtocolSpec.encodeConfigCommand(.silent),
+            Data([0x5A, 0x23, 0x25, 0x44, 0x50, 0x14, 0x00, 0xF0])
+        )
+        XCTAssertEqual(
+            try YufengProtocolSpec.encodeConfigCommand(.balanced),
+            Data([0x5A, 0x23, 0x25, 0x3A, 0x50, 0x28, 0x00, 0xFA])
+        )
+        XCTAssertEqual(
+            try YufengProtocolSpec.encodeConfigCommand(.performance),
+            Data([0x5A, 0x00, 0x05, 0x0A, 0x50, 0x64, 0x00, 0xC3])
+        )
+        XCTAssertEqual(
+            try YufengProtocolSpec.encodeConfigCommand(.turbo),
+            Data([0x5A, 0x23, 0x25, 0x3A, 0x50, 0x01, 0x01, 0xD4])
+        )
+        XCTAssertEqual(
+            try YufengProtocolSpec.encodeConfigCommand(.waterTurbo),
+            Data([0x5A, 0x23, 0x25, 0x3A, 0x50, 0x14, 0x01, 0xE7])
+        )
+        XCTAssertEqual(
+            try YufengProtocolSpec.encodeConfigCommand(.emergencyStop),
+            Data([0x5A, 0x44, 0x46, 0x50, 0x55, 0x32, 0x00, 0x61])
+        )
+    }
+
+    func testEncodeCustomReverseTurboConfigAndFlags() throws {
+        let config = YufengFanConfig(
+            stopTempC: 30,
+            startTempC: 35,
+            fullTempC: 60,
+            warnTempC: 85,
+            initialPowerPercent: 50,
+            isForwardDirection: false,
+            controlMode: .turbo
+        )
+        XCTAssertEqual(
+            try YufengProtocolSpec.encodeConfigCommand(config),
+            Data([0x5A, 0x1E, 0x23, 0x3C, 0x55, 0x32, 0x11, 0x15])
+        )
+    }
+
+    func testConfigValidationRejectsInvalidRangesAndDeltas() {
+        let badStopStartDelta = YufengFanConfig(
+            stopTempC: 36,
+            startTempC: 37,
+            fullTempC: 58,
+            warnTempC: 80,
+            initialPowerPercent: 40,
+            isForwardDirection: true,
+            controlMode: .tempControl
+        )
+        XCTAssertThrowsError(try YufengProtocolSpec.encodeConfigCommand(badStopStartDelta)) { error in
+            XCTAssertEqual(error as? YufengConfigValidationError, .startMustExceedStopBy2)
+        }
+
+        let badStartFullDelta = YufengFanConfig(
+            stopTempC: 35,
+            startTempC: 37,
+            fullTempC: 41,
+            warnTempC: 80,
+            initialPowerPercent: 40,
+            isForwardDirection: true,
+            controlMode: .tempControl
+        )
+        XCTAssertThrowsError(try YufengProtocolSpec.encodeConfigCommand(badStartFullDelta)) { error in
+            XCTAssertEqual(error as? YufengConfigValidationError, .fullMustExceedStartBy5)
+        }
+
+        let outOfRangePower = YufengFanConfig(
+            stopTempC: 35,
+            startTempC: 37,
+            fullTempC: 58,
+            warnTempC: 80,
+            initialPowerPercent: 101,
+            isForwardDirection: true,
+            controlMode: .tempControl
+        )
+        XCTAssertThrowsError(try YufengProtocolSpec.encodeConfigCommand(outOfRangePower)) { error in
+            XCTAssertEqual(error as? YufengConfigValidationError, .initialPowerOutOfRange)
+        }
+
+        let outOfRangeTemp = YufengFanConfig(
+            stopTempC: 35,
+            startTempC: 37,
+            fullTempC: 100,
+            warnTempC: 80,
+            initialPowerPercent: 40,
+            isForwardDirection: true,
+            controlMode: .tempControl
+        )
+        XCTAssertThrowsError(try YufengProtocolSpec.encodeConfigCommand(outOfRangeTemp)) { error in
+            XCTAssertEqual(error as? YufengConfigValidationError, .fullTempOutOfRange)
+        }
+    }
+
+    func testEncodeRenameCommand() throws {
+        let data = try YufengProtocolSpec.encodeRenameCommand(suffix: "eng")
+        XCTAssertEqual(data.count, 18)
+        XCTAssertEqual(data.prefix(2), Data([0x5A, 0xC9]))
+        XCTAssertEqual(String(data: data.dropFirst(2), encoding: .ascii), "YuFeng          ")
+
+        XCTAssertThrowsError(try YufengProtocolSpec.encodeRenameCommand(suffix: "12345678901234")) { error in
+            XCTAssertEqual(error as? YufengConfigValidationError, .invalidDeviceName)
+        }
+        XCTAssertThrowsError(try YufengProtocolSpec.encodeRenameCommand(suffix: "中文")) { error in
+            XCTAssertEqual(error as? YufengConfigValidationError, .invalidDeviceName)
+        }
+    }
+
+    func testEncodeSetPasswordAndUnlockCommands() throws {
+        XCTAssertEqual(
+            try YufengProtocolSpec.encodeSetPasswordCommand(0),
+            Data([0x5A, 0xCA, 0x00, 0x00])
+        )
+        XCTAssertEqual(
+            try YufengProtocolSpec.encodeSetPasswordCommand(12345),
+            Data([0x5A, 0xCA, 0x30, 0x39])
+        )
+        XCTAssertEqual(
+            try YufengProtocolSpec.encodeUnlockCommand(12345),
+            Data([0x5A, 0xCB, 0x30, 0x39])
+        )
+
+        XCTAssertThrowsError(try YufengProtocolSpec.encodeSetPasswordCommand(50001)) { error in
+            XCTAssertEqual(error as? YufengConfigValidationError, .invalidPassword)
+        }
+        XCTAssertThrowsError(try YufengProtocolSpec.encodeUnlockCommand(0)) { error in
+            XCTAssertEqual(error as? YufengConfigValidationError, .invalidUnlockPassword)
+        }
+    }
 }

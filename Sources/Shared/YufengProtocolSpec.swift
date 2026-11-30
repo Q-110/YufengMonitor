@@ -22,15 +22,26 @@ public enum YufengControlMode: String, Codable, Hashable, Sendable {
  */
 public enum YufengPresetMode: String, Codable, Hashable, Sendable {
     case turbo
+    case waterTurbo
     case silent
     case balanced
     case performance
     case custom
 
+    public static let selectablePresets: [YufengPresetMode] = [
+        .silent,
+        .balanced,
+        .performance,
+        .turbo,
+        .waterTurbo
+    ]
+
     public var displayName: String {
         switch self {
         case .turbo:
             return "转把模式"
+        case .waterTurbo:
+            return "水冷转把"
         case .silent:
             return "静音模式"
         case .balanced:
@@ -49,6 +60,195 @@ public enum YufengPresetMode: String, Codable, Hashable, Sendable {
 public enum YufengLockAck: String, Codable, Hashable, Sendable {
     case unlocked
     case locked
+}
+
+/**
+ * 誉风土豆温控写入配置模型
+ */
+public struct YufengFanConfig: Codable, Hashable, Sendable {
+    public var stopTempC: Int
+    public var startTempC: Int
+    public var fullTempC: Int
+    public var warnTempC: Int
+    public var initialPowerPercent: Int
+    public var isForwardDirection: Bool
+    public var controlMode: YufengControlMode
+
+    public static let silent = YufengFanConfig(
+        stopTempC: 35,
+        startTempC: 37,
+        fullTempC: 68,
+        warnTempC: 80,
+        initialPowerPercent: 20,
+        isForwardDirection: true,
+        controlMode: .tempControl
+    )
+
+    public static let balanced = YufengFanConfig(
+        stopTempC: 35,
+        startTempC: 37,
+        fullTempC: 58,
+        warnTempC: 80,
+        initialPowerPercent: 40,
+        isForwardDirection: true,
+        controlMode: .tempControl
+    )
+
+    public static let performance = YufengFanConfig(
+        stopTempC: 0,
+        startTempC: 5,
+        fullTempC: 10,
+        warnTempC: 80,
+        initialPowerPercent: 100,
+        isForwardDirection: true,
+        controlMode: .tempControl
+    )
+
+    public static let turbo = YufengFanConfig(
+        stopTempC: 35,
+        startTempC: 37,
+        fullTempC: 58,
+        warnTempC: 80,
+        initialPowerPercent: 1,
+        isForwardDirection: true,
+        controlMode: .turbo
+    )
+
+    public static let waterTurbo = YufengFanConfig(
+        stopTempC: 35,
+        startTempC: 37,
+        fullTempC: 58,
+        warnTempC: 80,
+        initialPowerPercent: 20,
+        isForwardDirection: true,
+        controlMode: .turbo
+    )
+
+    public static let emergencyStop = YufengFanConfig(
+        stopTempC: 68,
+        startTempC: 70,
+        fullTempC: 80,
+        warnTempC: 85,
+        initialPowerPercent: 50,
+        isForwardDirection: true,
+        controlMode: .tempControl
+    )
+
+    public init(
+        stopTempC: Int,
+        startTempC: Int,
+        fullTempC: Int,
+        warnTempC: Int,
+        initialPowerPercent: Int,
+        isForwardDirection: Bool,
+        controlMode: YufengControlMode
+    ) {
+        self.stopTempC = stopTempC
+        self.startTempC = startTempC
+        self.fullTempC = fullTempC
+        self.warnTempC = warnTempC
+        self.initialPowerPercent = initialPowerPercent
+        self.isForwardDirection = isForwardDirection
+        self.controlMode = controlMode
+    }
+
+    public init(from telemetry: YufengTelemetry) {
+        self.stopTempC = telemetry.stopTempC
+        self.startTempC = telemetry.startTempC
+        self.fullTempC = telemetry.fullTempC
+        self.warnTempC = telemetry.warnTempC
+        self.initialPowerPercent = telemetry.initialPowerPercent
+        self.isForwardDirection = telemetry.isForwardDirection
+        self.controlMode = telemetry.controlMode
+    }
+
+    /**
+     * 返回官方预设档位对应的写入配置
+     */
+    public static func preset(_ mode: YufengPresetMode) -> YufengFanConfig? {
+        switch mode {
+        case .silent:
+            return .silent
+        case .balanced:
+            return .balanced
+        case .performance:
+            return .performance
+        case .turbo:
+            return .turbo
+        case .waterTurbo:
+            return .waterTurbo
+        case .custom:
+            return nil
+        }
+    }
+
+    /**
+     * 按官方协议规则校验温度范围 输出范围及温差约束
+     */
+    public func validate() throws {
+        guard (0...99).contains(stopTempC) else {
+            throw YufengConfigValidationError.stopTempOutOfRange
+        }
+        guard (0...99).contains(startTempC) else {
+            throw YufengConfigValidationError.startTempOutOfRange
+        }
+        guard (0...99).contains(fullTempC) else {
+            throw YufengConfigValidationError.fullTempOutOfRange
+        }
+        guard (0...99).contains(warnTempC) else {
+            throw YufengConfigValidationError.warnTempOutOfRange
+        }
+        guard (0...100).contains(initialPowerPercent) else {
+            throw YufengConfigValidationError.initialPowerOutOfRange
+        }
+        guard startTempC - stopTempC >= 2 else {
+            throw YufengConfigValidationError.startMustExceedStopBy2
+        }
+        guard fullTempC - startTempC >= 5 else {
+            throw YufengConfigValidationError.fullMustExceedStartBy5
+        }
+    }
+}
+
+/**
+ * 写入指令参数校验异常
+ */
+public enum YufengConfigValidationError: LocalizedError, Equatable, Sendable {
+    case stopTempOutOfRange
+    case startTempOutOfRange
+    case fullTempOutOfRange
+    case warnTempOutOfRange
+    case initialPowerOutOfRange
+    case startMustExceedStopBy2
+    case fullMustExceedStartBy5
+    case invalidDeviceName
+    case invalidPassword
+    case invalidUnlockPassword
+
+    public var errorDescription: String? {
+        switch self {
+        case .stopTempOutOfRange:
+            return "停止温度应在 0-99°C 范围内"
+        case .startTempOutOfRange:
+            return "启动温度应在 0-99°C 范围内"
+        case .fullTempOutOfRange:
+            return "全速温度应在 0-99°C 范围内"
+        case .warnTempOutOfRange:
+            return "报警温度应在 0-99°C 范围内"
+        case .initialPowerOutOfRange:
+            return "初始输出应在 0-100% 范围内"
+        case .startMustExceedStopBy2:
+            return "启动温度应至少高于停止温度 2°C"
+        case .fullMustExceedStartBy5:
+            return "全速温度应至少高于启动温度 5°C"
+        case .invalidDeviceName:
+            return "名称后缀仅支持最多 13 位可见英文字符"
+        case .invalidPassword:
+            return "密码范围为 0-50000"
+        case .invalidUnlockPassword:
+            return "解锁密码范围为 1-50000"
+        }
+    }
 }
 
 /**
@@ -128,9 +328,13 @@ public enum YufengProtocolSpec {
     public static let writeCharacteristicUUIDFull = "0000FFF2-0000-1000-8000-00805F9B34FB"
 
     public static let defaultNamePrefix = "YuF"
+    public static let maxNameLength = 16
+    public static let maxNameSuffixLength = 13
+    public static let maxPasswordValue = 50000
     public static let telemetryFrameLength = 18
     public static let shortAckFrameLength = 2
     public static let telemetryHeaderByte: UInt8 = 0xA5
+    public static let writeHeaderByte: UInt8 = 0x5A
     public static let keepAliveIntervalSeconds: TimeInterval = 60
     public static let keepAliveCommand = Data([0xAA])
 
@@ -264,7 +468,7 @@ public enum YufengProtocolSpec {
         controlMode: YufengControlMode
     ) -> YufengPresetMode {
         if controlMode == .turbo {
-            return .turbo
+            return initialPower == 20 ? .waterTurbo : .turbo
         }
         if isForward && startTemp == 37 && fullTemp == 68 && stopTemp == 35 && initialPower == 20 {
             return .silent
@@ -276,5 +480,69 @@ public enum YufengProtocolSpec {
             return .performance
         }
         return .custom
+    }
+
+    /**
+     * 编码 8 字节温控参数写入指令
+     */
+    public static func encodeConfigCommand(_ config: YufengFanConfig) throws -> Data {
+        try config.validate()
+        let directionNibble: UInt8 = config.isForwardDirection ? 0x00 : 0x10
+        let modeNibble: UInt8 = config.controlMode == .tempControl ? 0x00 : 0x01
+        let flags = directionNibble | modeNibble
+        var bytes: [UInt8] = [
+            writeHeaderByte,
+            UInt8(config.stopTempC),
+            UInt8(config.startTempC),
+            UInt8(config.fullTempC),
+            UInt8(config.warnTempC),
+            UInt8(config.initialPowerPercent),
+            flags
+        ]
+        bytes.append(checksum(bytes: bytes, range: 1..<7))
+        return Data(bytes)
+    }
+
+    /**
+     * 编码 18 字节设备改名指令 固定 YuF 前缀右侧空格补齐至 16 字节
+     */
+    public static func encodeRenameCommand(suffix: String) throws -> Data {
+        let scalars = Array(suffix.unicodeScalars)
+        guard scalars.count <= maxNameSuffixLength,
+              scalars.allSatisfy({ $0.value >= 0x20 && $0.value <= 0x7E }) else {
+            throw YufengConfigValidationError.invalidDeviceName
+        }
+        let fullName = defaultNamePrefix + suffix
+        var nameBytes = Array(fullName.utf8)
+        while nameBytes.count < maxNameLength {
+            nameBytes.append(0x20)
+        }
+        var bytes: [UInt8] = [writeHeaderByte, 0xC9]
+        bytes.append(contentsOf: nameBytes)
+        return Data(bytes)
+    }
+
+    /**
+     * 编码 4 字节设置或清除密码指令 0 表示清除密码
+     */
+    public static func encodeSetPasswordCommand(_ password: Int) throws -> Data {
+        guard (0...maxPasswordValue).contains(password) else {
+            throw YufengConfigValidationError.invalidPassword
+        }
+        let high = UInt8((password >> 8) & 0xFF)
+        let low = UInt8(password & 0xFF)
+        return Data([writeHeaderByte, 0xCA, high, low])
+    }
+
+    /**
+     * 编码 4 字节设备解锁指令
+     */
+    public static func encodeUnlockCommand(_ password: Int) throws -> Data {
+        guard (1...maxPasswordValue).contains(password) else {
+            throw YufengConfigValidationError.invalidUnlockPassword
+        }
+        let high = UInt8((password >> 8) & 0xFF)
+        let low = UInt8(password & 0xFF)
+        return Data([writeHeaderByte, 0xCB, high, low])
     }
 }

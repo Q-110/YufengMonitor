@@ -5,6 +5,7 @@ import SwiftUI
  */
 @main
 struct YufengMonitorApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var controller = MonitorController.shared
 
     init() {
@@ -17,6 +18,11 @@ struct YufengMonitorApp: App {
                 .preferredColorScheme(.dark)
                 .onOpenURL { incomingURL in
                     controller.handleIncomingURL(incomingURL)
+                }
+                .onChange(of: scenePhase, initial: true) { _, newPhase in
+                    if newPhase == .active {
+                        controller.handleAppDidBecomeActive()
+                    }
                 }
         }
     }

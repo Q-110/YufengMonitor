@@ -37,16 +37,9 @@ struct DevicePickerSheet: View {
                                 HStack(spacing: 12) {
                                     Image(systemName: device.isPreferred ? "fanblades.fill" : "antenna.radiowaves.left.and.right")
                                         .foregroundStyle(device.isPreferred ? YufengTheme.tempNormal : YufengTheme.textSecondary)
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(device.name)
-                                            .font(.system(size: 15, weight: .semibold))
-                                            .foregroundStyle(YufengTheme.textPrimary)
-                                        if device.isPreferred {
-                                            Text("誉风设备")
-                                                .font(.caption2)
-                                                .foregroundStyle(YufengTheme.tempNormal)
-                                        }
-                                    }
+                                    Text(device.name)
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(YufengTheme.textPrimary)
                                     Spacer()
                                     Text("\(device.rssi) dBm")
                                         .font(.caption.monospacedDigit())
