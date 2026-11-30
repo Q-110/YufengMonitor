@@ -7,7 +7,7 @@ struct DashboardView: View {
     @ObservedObject var controller: MonitorController
 
     private var isAlertTimestamp: Bool {
-        controller.connectionState == .disconnected && controller.isRidingMonitorActive
+        controller.connectionState == .disconnected && controller.isAutoConnectEnabled
     }
 
     private var ringSubtitle: String? {
@@ -15,9 +15,12 @@ struct DashboardView: View {
         case .connected:
             return nil
         case .waiting:
-            return "连接中"
+            return "等待靠近"
         case .disconnected:
-            return controller.hasBoundDevice ? nil : "未绑定"
+            guard controller.hasBoundDevice else {
+                return "未绑定"
+            }
+            return controller.isAutoConnectEnabled ? "已断连" : "已释放"
         }
     }
 
@@ -126,7 +129,11 @@ struct DashboardView: View {
                             value: controller.latestTelemetry?.presetMode.displayName ?? "--",
                             tint: YufengTheme.textPrimary
                         )
-                        quickReadTileButton
+                        metricTile(
+                            icon: "dot.radiowaves.left.and.right",
+                            value: controller.isAutoConnectEnabled ? "自动连" : "已释放",
+                            tint: controller.isAutoConnectEnabled ? YufengTheme.tempNormal : YufengTheme.timestampAlert
+                        )
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -151,23 +158,6 @@ struct DashboardView: View {
             .frame(maxWidth: .infinity, minHeight: 68)
             .padding(.horizontal, 6)
         }
-    }
-
-    private var quickReadTileButton: some View {
-        Button {
-            controller.quickReadOnce()
-        } label: {
-            LiquidGlassTile(cornerRadius: 16) {
-                VStack(spacing: 6) {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 24, weight: .semibold))
-                        .foregroundStyle(Color.white)
-                }
-                .frame(maxWidth: .infinity, minHeight: 68)
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("快速读取并断开蓝牙")
     }
 
     private var fanChannelsCard: some View {
@@ -233,14 +223,14 @@ struct DashboardView: View {
 
     private var actionControlsSection: some View {
         VStack(spacing: 10) {
-            if controller.isRidingMonitorActive {
+            if controller.isAutoConnectEnabled {
                 Button {
-                    controller.stopRidingMonitor()
+                    controller.releaseBluetooth()
                 } label: {
                     HStack(spacing: 8) {
-                        Image(systemName: "stop.circle.fill")
+                        Image(systemName: "power")
                             .font(.system(size: 18, weight: .semibold))
-                        Text("断开并结束监控")
+                        Text("释放蓝牙（切微信调参）")
                             .font(.system(size: 16, weight: .bold))
                     }
                     .foregroundStyle(Color.white)
@@ -254,12 +244,12 @@ struct DashboardView: View {
                 .buttonStyle(.plain)
             } else {
                 Button {
-                    controller.startRidingMonitor()
+                    controller.enableAutoConnect()
                 } label: {
                     HStack(spacing: 8) {
-                        Image(systemName: "play.circle.fill")
+                        Image(systemName: "dot.radiowaves.left.and.right")
                             .font(.system(size: 18, weight: .semibold))
-                        Text("开启骑行灵动岛")
+                        Text("重新连接")
                             .font(.system(size: 16, weight: .bold))
                     }
                     .foregroundStyle(YufengTheme.backgroundBottom)
@@ -273,41 +263,26 @@ struct DashboardView: View {
                 .buttonStyle(.plain)
             }
 
-            HStack(spacing: 10) {
-                Button {
-                    controller.quickReadOnce()
-                } label: {
-                    LiquidGlassTile(cornerRadius: 14) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "bolt.fill")
-                                .font(.system(size: 14, weight: .semibold))
-                            Text("快速读取")
-                                .font(.system(size: 14, weight: .semibold))
-                        }
-                        .foregroundStyle(YufengTheme.textPrimary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                    }
+            Button {
+                if controller.isLiveActivityActive {
+                    controller.stopLiveActivity()
+                } else {
+                    controller.startLiveActivity()
                 }
-                .buttonStyle(.plain)
-
-                Button {
-                    controller.stopRidingMonitor()
-                } label: {
-                    LiquidGlassTile(cornerRadius: 14) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "power")
-                                .font(.system(size: 14, weight: .semibold))
-                            Text("释放蓝牙")
-                                .font(.system(size: 14, weight: .semibold))
-                        }
-                        .foregroundStyle(YufengTheme.timestampAlert)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
+            } label: {
+                LiquidGlassTile(cornerRadius: 14) {
+                    HStack(spacing: 8) {
+                        Image(systemName: controller.isLiveActivityActive ? "xmark.circle" : "rectangle.topthird.inset.filled")
+                            .font(.system(size: 15, weight: .semibold))
+                        Text(controller.isLiveActivityActive ? "关闭灵动岛" : "开启灵动岛")
+                            .font(.system(size: 15, weight: .semibold))
                     }
+                    .foregroundStyle(controller.isLiveActivityActive ? YufengTheme.textPrimary : YufengTheme.tempLow)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 13)
                 }
-                .buttonStyle(.plain)
             }
+            .buttonStyle(.plain)
         }
     }
 

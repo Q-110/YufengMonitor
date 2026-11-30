@@ -15,13 +15,12 @@ struct DiscoveredFanDevice: Identifiable, Hashable {
  * BLE 管理器当前运行模式
  */
 enum BLEOperatingMode: Equatable {
-    case idle
-    case quickRead
-    case riding
+    case released
+    case autoConnect
 }
 
 /**
- * 誉风土豆风扇 CoreBluetooth 管理器 负责读完即断 骑行长连与后台状态恢复
+ * 誉风土豆风扇 CoreBluetooth 管理器 负责常驻靠近自动回连 手动释放与后台状态恢复
  */
 final class BLEFanManager: NSObject {
     private enum StorageKey {
@@ -29,12 +28,10 @@ final class BLEFanManager: NSObject {
         static let boundName = "yufeng.boundDeviceName"
         static let cachedTelemetry = "yufeng.cachedTelemetry"
         static let cachedUpdatedAt = "yufeng.cachedUpdatedAt"
-        static let ridingActive = "yufeng.ridingSessionActive"
+        static let autoConnectEnabled = "yufeng.autoConnectEnabled"
     }
 
     static let restoreIdentifier = "com.yufengmonitor.central"
-    static let quickReadTimeoutSeconds: TimeInterval = 12
-    static let autoReleaseAfterDisconnectSeconds: TimeInterval = 180
 
     private let serviceUUID = CBUUID(string: YufengProtocolSpec.serviceUUIDShort)
     private let notifyUUID = CBUUID(string: YufengProtocolSpec.notifyCharacteristicUUIDShort)
@@ -48,13 +45,11 @@ final class BLEFanManager: NSObject {
     private var discoveredDeviceMap: [UUID: DiscoveredFanDevice] = [:]
 
     private var keepAliveTimer: Timer?
-    private var quickReadTimeoutTimer: Timer?
-    private var autoReleaseTimer: Timer?
     private var pendingScanAfterPowerOn = false
     private var pendingScanConnectAfterPowerOn = false
 
     private(set) var bluetoothState: CBManagerState = .unknown
-    private(set) var operatingMode: BLEOperatingMode = .idle
+    private(set) var operatingMode: BLEOperatingMode = .released
     private(set) var connectionState: YufengConnectionState = .disconnected
     private(set) var boundPeripheralID: UUID?
     private(set) var boundDeviceName: String?
@@ -68,7 +63,6 @@ final class BLEFanManager: NSObject {
     var onDevicesChanged: (([DiscoveredFanDevice]) -> Void)?
     var onTelemetryReceived: ((YufengTelemetry, Date) -> Void)?
     var onConnectionStateChanged: ((YufengConnectionState) -> Void)?
-    var onAutoReleaseTriggered: (() -> Void)?
 
     override init() {
         super.init()
@@ -99,8 +93,8 @@ final class BLEFanManager: NSObject {
         boundPeripheralID != nil
     }
 
-    var isRidingSessionPersisted: Bool {
-        UserDefaults.standard.bool(forKey: StorageKey.ridingActive)
+    var isAutoConnectEnabled: Bool {
+        operatingMode == .autoConnect
     }
 
     /**
@@ -139,7 +133,7 @@ final class BLEFanManager: NSObject {
     }
 
     /**
-     * 绑定选中的风扇控制盒并立即快速读取一次
+     * 绑定选中的风扇控制盒并立即进入常驻自动连接模式
      */
     func bindDevice(_ device: DiscoveredFanDevice) {
         stopScanning()
@@ -152,63 +146,35 @@ final class BLEFanManager: NSObject {
         UserDefaults.standard.set(device.id.uuidString, forKey: StorageKey.boundUUID)
         UserDefaults.standard.set(device.name, forKey: StorageKey.boundName)
         notifyStateChanged()
-        triggerQuickRead()
+        enableAutoConnect()
     }
 
     /**
      * 清除已绑定的设备记录
      */
     func clearBoundDevice() {
-        stopAndReleaseBluetooth()
+        releaseBluetooth()
         boundPeripheralID = nil
         boundDeviceName = nil
         activePeripheral = nil
         UserDefaults.standard.removeObject(forKey: StorageKey.boundUUID)
         UserDefaults.standard.removeObject(forKey: StorageKey.boundName)
+        UserDefaults.standard.removeObject(forKey: StorageKey.autoConnectEnabled)
         statusMessage = "已解除设备绑定"
         notifyStateChanged()
     }
 
     /**
-     * 平时模式 连接并读取一帧有效数据后立即断开以防占用微信蓝牙
+     * 开启或恢复常驻自动连接 靠近通电车辆后自动回连并持续更新
      */
-    func triggerQuickRead() {
+    func enableAutoConnect() {
         guard hasBoundDevice else {
             statusMessage = "请先扫描并绑定誉风风扇"
             notifyStateChanged()
             return
         }
-        if operatingMode == .riding && connectionState == .connected {
-            sendKeepAlive()
-            statusMessage = "已通过骑行长连刷新"
-            notifyStateChanged()
-            return
-        }
-
-        cancelAutoReleaseTimer()
-        stopKeepAliveTimer()
-        operatingMode = .quickRead
-        UserDefaults.standard.set(false, forKey: StorageKey.ridingActive)
-        updateConnectionState(.waiting)
-        statusMessage = "正在连接读取参数"
-        scheduleQuickReadTimeout()
-        connectBoundPeripheral()
-        notifyStateChanged()
-    }
-
-    /**
-     * 骑行模式 挂起不超时回连请求并在靠近车辆后自动后台连接持续更新
-     */
-    func startRidingConnection() {
-        guard hasBoundDevice else {
-            statusMessage = "请先扫描并绑定誉风风扇"
-            notifyStateChanged()
-            return
-        }
-        cancelQuickReadTimeout()
-        cancelAutoReleaseTimer()
-        operatingMode = .riding
-        UserDefaults.standard.set(true, forKey: StorageKey.ridingActive)
+        operatingMode = .autoConnect
+        UserDefaults.standard.set(true, forKey: StorageKey.autoConnectEnabled)
 
         if let peripheral = activePeripheral,
            peripheral.state == .connected,
@@ -216,7 +182,7 @@ final class BLEFanManager: NSObject {
             updateConnectionState(.connected)
             startKeepAliveTimer()
             sendKeepAlive()
-            statusMessage = "骑行监控已就绪"
+            statusMessage = "已连接，持续自动监控中"
             notifyStateChanged()
             return
         }
@@ -230,13 +196,11 @@ final class BLEFanManager: NSObject {
     /**
      * 立即断开蓝牙并取消挂起回连 方便切回微信誉风助手调参
      */
-    func stopAndReleaseBluetooth() {
+    func releaseBluetooth() {
         stopScanning()
-        cancelQuickReadTimeout()
-        cancelAutoReleaseTimer()
         stopKeepAliveTimer()
-        operatingMode = .idle
-        UserDefaults.standard.set(false, forKey: StorageKey.ridingActive)
+        operatingMode = .released
+        UserDefaults.standard.set(false, forKey: StorageKey.autoConnectEnabled)
 
         if let peripheral = activePeripheral {
             centralManager.cancelPeripheralConnection(peripheral)
@@ -248,7 +212,7 @@ final class BLEFanManager: NSObject {
         notifyCharacteristic = nil
         writeCharacteristic = nil
         updateConnectionState(.disconnected)
-        statusMessage = "已释放蓝牙连接，可打开微信调参"
+        statusMessage = "已释放蓝牙，可打开微信调参"
         notifyStateChanged()
     }
 
@@ -265,6 +229,21 @@ final class BLEFanManager: NSObject {
         }
         if let cachedTime = defaults.object(forKey: StorageKey.cachedUpdatedAt) as? Date {
             lastUpdatedAt = cachedTime
+        }
+        if boundPeripheralID != nil {
+            // 升级兼容 已有绑定设备且未保存过该键时默认开启常驻自动连接
+            if defaults.object(forKey: StorageKey.autoConnectEnabled) == nil {
+                defaults.set(true, forKey: StorageKey.autoConnectEnabled)
+                operatingMode = .autoConnect
+            } else {
+                operatingMode = defaults.bool(forKey: StorageKey.autoConnectEnabled) ? .autoConnect : .released
+            }
+            if operatingMode == .autoConnect {
+                connectionState = .waiting
+                statusMessage = "等待靠近通电车辆自动连接"
+            }
+        } else {
+            operatingMode = .released
         }
     }
 
@@ -340,47 +319,6 @@ final class BLEFanManager: NSObject {
         keepAliveTimer = nil
     }
 
-    private func scheduleQuickReadTimeout() {
-        cancelQuickReadTimeout()
-        quickReadTimeoutTimer = Timer.scheduledTimer(
-            withTimeInterval: Self.quickReadTimeoutSeconds,
-            repeats: false
-        ) { [weak self] _ in
-            guard let self, self.operatingMode == .quickRead else {
-                return
-            }
-            self.stopAndReleaseBluetooth()
-            self.statusMessage = "未搜索到通电车辆，已自动释放蓝牙"
-            self.notifyStateChanged()
-        }
-    }
-
-    private func cancelQuickReadTimeout() {
-        quickReadTimeoutTimer?.invalidate()
-        quickReadTimeoutTimer = nil
-    }
-
-    private func scheduleAutoReleaseTimer() {
-        cancelAutoReleaseTimer()
-        autoReleaseTimer = Timer.scheduledTimer(
-            withTimeInterval: Self.autoReleaseAfterDisconnectSeconds,
-            repeats: false
-        ) { [weak self] _ in
-            guard let self, self.operatingMode == .riding, self.connectionState != .connected else {
-                return
-            }
-            self.stopAndReleaseBluetooth()
-            self.statusMessage = "断连超过 180 秒，已自动结束监控并释放蓝牙"
-            self.onAutoReleaseTriggered?()
-            self.notifyStateChanged()
-        }
-    }
-
-    private func cancelAutoReleaseTimer() {
-        autoReleaseTimer?.invalidate()
-        autoReleaseTimer = nil
-    }
-
     private func updateConnectionState(_ newState: YufengConnectionState) {
         guard connectionState != newState else {
             return
@@ -405,11 +343,27 @@ extension BLEFanManager: CBCentralManagerDelegate {
         case .poweredOn:
             if pendingScanAfterPowerOn {
                 startScanning()
-            } else if operatingMode == .riding || operatingMode == .quickRead {
-                connectBoundPeripheral()
+            } else if hasBoundDevice && isAutoConnectEnabled {
+                if let peripheral = activePeripheral,
+                   peripheral.state == .connected,
+                   notifyCharacteristic?.isNotifying == true {
+                    updateConnectionState(.connected)
+                    startKeepAliveTimer()
+                    sendKeepAlive()
+                } else {
+                    if activePeripheral?.state != .connected {
+                        updateConnectionState(.waiting)
+                        statusMessage = "等待靠近通电车辆自动连接"
+                    }
+                    connectBoundPeripheral()
+                }
+            } else if !isAutoConnectEnabled, let peripheral = activePeripheral, peripheral.state != .disconnected {
+                central.cancelPeripheralConnection(peripheral)
             }
         case .poweredOff:
             stopKeepAliveTimer()
+            notifyCharacteristic = nil
+            writeCharacteristic = nil
             updateConnectionState(.disconnected)
             statusMessage = "手机蓝牙已关闭"
         case .unauthorized:
@@ -427,8 +381,7 @@ extension BLEFanManager: CBCentralManagerDelegate {
         }
         activePeripheral = restored
         restored.delegate = self
-        if isRidingSessionPersisted {
-            operatingMode = .riding
+        if hasBoundDevice && isAutoConnectEnabled {
             if restored.state == .connected {
                 updateConnectionState(.connected)
                 if let existingService = restored.services?.first(where: { $0.uuid == serviceUUID }),
@@ -485,9 +438,12 @@ extension BLEFanManager: CBCentralManagerDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        guard isAutoConnectEnabled else {
+            central.cancelPeripheralConnection(peripheral)
+            return
+        }
         activePeripheral = peripheral
         peripheral.delegate = self
-        cancelAutoReleaseTimer()
         updateConnectionState(.connected)
         statusMessage = "已连接，正在订阅遥测通道"
         notifyStateChanged()
@@ -496,15 +452,12 @@ extension BLEFanManager: CBCentralManagerDelegate {
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         stopKeepAliveTimer()
-        if operatingMode == .riding {
+        if hasBoundDevice && isAutoConnectEnabled {
             updateConnectionState(.waiting)
             statusMessage = "连接受阻，持续等待车辆靠近"
             central.connect(peripheral, options: nil)
         } else {
-            cancelQuickReadTimeout()
-            operatingMode = .idle
             updateConnectionState(.disconnected)
-            statusMessage = "连接失败，请确认风扇盒已通电"
         }
         notifyStateChanged()
     }
@@ -514,15 +467,11 @@ extension BLEFanManager: CBCentralManagerDelegate {
         notifyCharacteristic = nil
         writeCharacteristic = nil
 
-        if operatingMode == .riding {
+        if hasBoundDevice && isAutoConnectEnabled {
             updateConnectionState(.disconnected)
-            statusMessage = "车辆已断连，180 秒内靠近自动恢复"
-            scheduleAutoReleaseTimer()
-            // 180 秒宽限期内保持挂起回连 以应对短暂停靠或信号遮挡
+            statusMessage = "车辆已断连，靠近通电后自动回连"
             central.connect(peripheral, options: nil)
         } else {
-            cancelQuickReadTimeout()
-            operatingMode = .idle
             updateConnectionState(.disconnected)
         }
         notifyStateChanged()
@@ -567,7 +516,7 @@ extension BLEFanManager: CBPeripheralDelegate {
         }
         statusMessage = "通道已就绪，等待遥测帧"
         sendKeepAlive()
-        if operatingMode == .riding {
+        if isAutoConnectEnabled {
             startKeepAliveTimer()
         }
         notifyStateChanged()
@@ -587,15 +536,7 @@ extension BLEFanManager: CBPeripheralDelegate {
             lastUpdatedAt = now
             persistTelemetry(telemetry, at: now)
             onTelemetryReceived?(telemetry, now)
-
-            if operatingMode == .quickRead {
-                cancelQuickReadTimeout()
-                operatingMode = .idle
-                statusMessage = "读取完成，已自动断开释放蓝牙"
-                centralManager.cancelPeripheralConnection(peripheral)
-            } else {
-                statusMessage = "实时监控中"
-            }
+            statusMessage = "实时监控中"
             notifyStateChanged()
         case .invalid:
             break

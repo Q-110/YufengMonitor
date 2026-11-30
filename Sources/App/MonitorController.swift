@@ -11,13 +11,14 @@ final class MonitorController: ObservableObject {
     @Published private(set) var boundDeviceName: String?
     @Published private(set) var hasBoundDevice = false
     @Published private(set) var connectionState: YufengConnectionState = .disconnected
-    @Published private(set) var operatingMode: BLEOperatingMode = .idle
+    @Published private(set) var operatingMode: BLEOperatingMode = .released
+    @Published private(set) var isAutoConnectEnabled = false
     @Published private(set) var latestTelemetry: YufengTelemetry?
     @Published private(set) var lastUpdatedAt: Date?
     @Published private(set) var isScanning = false
     @Published private(set) var discoveredDevices: [DiscoveredFanDevice] = []
     @Published private(set) var statusMessage = ""
-    @Published private(set) var isRidingMonitorActive = false
+    @Published private(set) var isLiveActivityActive = false
     @Published var isDevicePickerPresented = false
 
     private let bleManager = BLEFanManager()
@@ -26,13 +27,8 @@ final class MonitorController: ObservableObject {
     private init() {
         bindCallbacks()
         liveActivity.restoreExistingIfNeeded()
-        if liveActivity.isRunning && bleManager.hasBoundDevice && bleManager.operatingMode != .riding {
-            bleManager.startRidingConnection()
-        } else if !liveActivity.isRunning && bleManager.isRidingSessionPersisted && bleManager.operatingMode != .riding {
-            bleManager.stopAndReleaseBluetooth()
-        }
         syncFromBLE()
-        isRidingMonitorActive = liveActivity.isRunning || bleManager.operatingMode == .riding
+        isLiveActivityActive = liveActivity.isRunning
     }
 
     /**
@@ -43,39 +39,55 @@ final class MonitorController: ObservableObject {
             return
         }
         switch url.host?.lowercased() {
-        case "stop":
-            stopRidingMonitor()
-        case "start":
-            startRidingMonitor()
-        case "read":
-            quickReadOnce()
+        case "release", "stop":
+            releaseBluetooth()
+        case "connect", "start":
+            enableAutoConnect()
+        case "live-start":
+            startLiveActivity()
+        case "live-stop":
+            stopLiveActivity()
         default:
             break
         }
     }
 
     /**
-     * 平时模式 连接读取一帧数据并立即释放蓝牙
+     * 恢复常驻靠近自动连接
      */
-    func quickReadOnce() {
+    func enableAutoConnect() {
         guard bleManager.hasBoundDevice else {
             isDevicePickerPresented = true
             return
         }
-        bleManager.triggerQuickRead()
+        bleManager.enableAutoConnect()
         syncFromBLE()
     }
 
     /**
-     * 骑行模式 前台开启灵动岛监控卡片并挂起靠近自动连接
+     * 手动释放蓝牙并同步关闭灵动岛 方便切回微信誉风助手调参
      */
-    func startRidingMonitor() {
+    func releaseBluetooth() {
+        bleManager.releaseBluetooth()
+        syncFromBLE()
+        isLiveActivityActive = false
+        Task {
+            await liveActivity.endAll(finalState: nil)
+        }
+    }
+
+    /**
+     * 在前台手动开启灵动岛监控卡片 若蓝牙已释放则顺带恢复自动连接
+     */
+    func startLiveActivity() {
         guard bleManager.hasBoundDevice else {
             isDevicePickerPresented = true
             return
         }
         let deviceName = bleManager.boundDeviceName ?? "誉风风扇"
-        bleManager.startRidingConnection()
+        if !bleManager.isAutoConnectEnabled {
+            bleManager.enableAutoConnect()
+        }
         syncFromBLE()
 
         let initialState = YufengFanAttributes.ContentState.from(
@@ -86,21 +98,19 @@ final class MonitorController: ObservableObject {
         Task {
             do {
                 try await liveActivity.start(deviceName: deviceName, initialState: initialState)
-                isRidingMonitorActive = true
+                isLiveActivityActive = true
             } catch {
                 statusMessage = error.localizedDescription
-                isRidingMonitorActive = liveActivity.isRunning
+                isLiveActivityActive = liveActivity.isRunning
             }
         }
     }
 
     /**
-     * 一键断开蓝牙并关闭灵动岛 释放连接给微信誉风助手
+     * 仅关闭灵动岛卡片 蓝牙继续保持后台自动连接
      */
-    func stopRidingMonitor() {
-        bleManager.stopAndReleaseBluetooth()
-        syncFromBLE()
-        isRidingMonitorActive = false
+    func stopLiveActivity() {
+        isLiveActivityActive = false
         Task {
             await liveActivity.endAll(finalState: nil)
         }
@@ -124,7 +134,7 @@ final class MonitorController: ObservableObject {
 
     func unbindDevice() {
         bleManager.clearBoundDevice()
-        isRidingMonitorActive = false
+        isLiveActivityActive = false
         syncFromBLE()
         Task {
             await liveActivity.endAll(finalState: nil)
@@ -149,6 +159,7 @@ final class MonitorController: ObservableObject {
                 }
                 self.latestTelemetry = telemetry
                 self.lastUpdatedAt = timestamp
+                self.isLiveActivityActive = self.liveActivity.isRunning
                 if self.liveActivity.isRunning {
                     let contentState = YufengFanAttributes.ContentState.from(
                         telemetry: telemetry,
@@ -165,6 +176,7 @@ final class MonitorController: ObservableObject {
                     return
                 }
                 self.connectionState = newState
+                self.isLiveActivityActive = self.liveActivity.isRunning
                 if self.liveActivity.isRunning {
                     let contentState = YufengFanAttributes.ContentState.from(
                         telemetry: self.bleManager.latestTelemetry,
@@ -175,15 +187,6 @@ final class MonitorController: ObservableObject {
                 }
             }
         }
-        bleManager.onAutoReleaseTriggered = { [weak self] in
-            Task { @MainActor in
-                guard let self else {
-                    return
-                }
-                self.isRidingMonitorActive = false
-                await self.liveActivity.endAll(finalState: nil)
-            }
-        }
     }
 
     private func syncFromBLE() {
@@ -191,12 +194,11 @@ final class MonitorController: ObservableObject {
         hasBoundDevice = bleManager.hasBoundDevice
         connectionState = bleManager.connectionState
         operatingMode = bleManager.operatingMode
+        isAutoConnectEnabled = bleManager.isAutoConnectEnabled
         latestTelemetry = bleManager.latestTelemetry
         lastUpdatedAt = bleManager.lastUpdatedAt
         isScanning = bleManager.isScanning
         statusMessage = bleManager.statusMessage
-        if bleManager.operatingMode == .riding {
-            isRidingMonitorActive = true
-        }
+        isLiveActivityActive = liveActivity.isRunning
     }
 }
