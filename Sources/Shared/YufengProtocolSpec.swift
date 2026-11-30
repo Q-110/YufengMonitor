@@ -36,6 +36,15 @@ public enum YufengPresetMode: String, Codable, Hashable, Sendable {
         .waterTurbo
     ]
 
+    public static let allGridModes: [YufengPresetMode] = [
+        .silent,
+        .balanced,
+        .performance,
+        .turbo,
+        .waterTurbo,
+        .custom
+    ]
+
     public var displayName: String {
         switch self {
         case .turbo:

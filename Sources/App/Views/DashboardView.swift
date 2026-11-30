@@ -27,7 +27,6 @@ struct DashboardView: View {
                     deviceHeaderBar
                     heroGlassCard
                     fanChannelsCard
-                    actionControlsSection
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 16)
@@ -75,12 +74,28 @@ struct DashboardView: View {
 
             Spacer()
 
-            LiquidGlassTile(cornerRadius: 14) {
-                Text(controller.connectionState.displayLabel)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(statusDotColor)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
+            HStack(spacing: 8) {
+                LiquidGlassTile(cornerRadius: 14) {
+                    Text(controller.connectionState.displayLabel)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(statusDotColor)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                }
+
+                Button {
+                    controller.isTuningSheetPresented = true
+                } label: {
+                    LiquidGlassTile(cornerRadius: 14) {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(YufengTheme.textPrimary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("参数设置")
             }
         }
     }
@@ -212,55 +227,6 @@ struct DashboardView: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(Color.white.opacity(0.05))
         )
-    }
-
-    private var actionControlsSection: some View {
-        HStack(spacing: 12) {
-            if controller.isAutoConnectEnabled {
-                Button {
-                    controller.releaseBluetooth()
-                } label: {
-                    Image(systemName: "power")
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(Color.white)
-                        .frame(maxWidth: .infinity, minHeight: 54)
-                        .background(
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .fill(YufengTheme.tempHigh.opacity(0.85))
-                        )
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("释放蓝牙")
-            } else {
-                Button {
-                    controller.enableAutoConnect()
-                } label: {
-                    Image(systemName: "antenna.radiowaves.left.and.right")
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(YufengTheme.backgroundBottom)
-                        .frame(maxWidth: .infinity, minHeight: 54)
-                        .background(
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .fill(YufengTheme.tempLow)
-                        )
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("重新连接")
-            }
-
-            Button {
-                controller.isTuningSheetPresented = true
-            } label: {
-                LiquidGlassTile(cornerRadius: 16) {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(YufengTheme.textPrimary)
-                        .frame(maxWidth: .infinity, minHeight: 54)
-                }
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("参数设置")
-        }
     }
 
     private var statusDotColor: Color {

@@ -263,4 +263,19 @@ final class YufengProtocolSpecTests: XCTestCase {
             XCTAssertEqual(error as? YufengConfigValidationError, .invalidUnlockPassword)
         }
     }
+
+    func testPresetGridModesOrderAndMapping() {
+        XCTAssertEqual(
+            YufengPresetMode.allGridModes,
+            [.silent, .balanced, .performance, .turbo, .waterTurbo, .custom]
+        )
+        XCTAssertEqual(
+            YufengPresetMode.selectablePresets,
+            [.silent, .balanced, .performance, .turbo, .waterTurbo]
+        )
+        for mode in YufengPresetMode.selectablePresets {
+            XCTAssertNotNil(YufengFanConfig.preset(mode))
+        }
+        XCTAssertNil(YufengFanConfig.preset(.custom))
+    }
 }

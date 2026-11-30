@@ -6,7 +6,6 @@ import WidgetKit
  * 誉风土豆控制器温度与转速的锁屏与灵动岛实时活动视图
  */
 struct YufengLiveActivityWidget: Widget {
-    private static let stopURL = URL(string: "yufengmonitor://stop")!
     private static let openURL = URL(string: "yufengmonitor://open")!
 
     var body: some WidgetConfiguration {
@@ -14,8 +13,7 @@ struct YufengLiveActivityWidget: Widget {
             LockScreenLiveCardView(
                 deviceName: context.attributes.deviceName,
                 state: context.state,
-                isStale: context.isStale,
-                stopURL: Self.stopURL
+                isStale: context.isStale
             )
             .activityBackgroundTint(YufengTheme.backgroundTop.opacity(0.92))
             .activitySystemActionForegroundColor(YufengTheme.textPrimary)
@@ -86,25 +84,10 @@ struct YufengLiveActivityWidget: Widget {
                             }
                         }
 
-                        HStack {
-                            Text(hasTelemetry ? YufengFormatter.timestampText(context.state.updatedAt) : "")
-                                .font(.system(size: 12, weight: .semibold, design: .rounded))
-                                .foregroundStyle(isAlert ? YufengTheme.timestampAlert : YufengTheme.timestampNormal)
-                                .monospacedDigit()
-                            Spacer()
-                            Link(destination: Self.stopURL) {
-                                Image(systemName: "power")
-                                    .font(.system(size: 12, weight: .bold))
-                                    .foregroundStyle(Color.white)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 5)
-                                    .background(
-                                        Capsule()
-                                            .fill(YufengTheme.tempHigh.opacity(0.85))
-                                    )
-                            }
-                            .accessibilityLabel("释放蓝牙")
-                        }
+                        Text(hasTelemetry ? YufengFormatter.timestampText(context.state.updatedAt) : "")
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .foregroundStyle(isAlert ? YufengTheme.timestampAlert : YufengTheme.timestampNormal)
+                            .monospacedDigit()
                     }
                     .padding(.top, 4)
                 }
@@ -164,7 +147,6 @@ private struct LockScreenLiveCardView: View {
     let deviceName: String
     let state: YufengFanAttributes.ContentState
     let isStale: Bool
-    let stopURL: URL
 
     private var isAlert: Bool {
         isStale || state.connectionState == .disconnected
@@ -197,18 +179,7 @@ private struct LockScreenLiveCardView: View {
                     compactTile(icon: "wind", value: hasTelemetry ? "\(state.fanDutyPercent)%" : "", tint: YufengTheme.tempLow)
                     compactTile(icon: "fanblades.fill", value: hasTelemetry ? YufengFormatter.rpmText(state.peakFanRpm) : "", tint: YufengTheme.tempNormal)
                 }
-                HStack(spacing: 8) {
-                    compactTile(icon: "slider.horizontal.3", value: state.workMode, tint: YufengTheme.textPrimary)
-                    Link(destination: stopURL) {
-                        LiquidGlassTile(cornerRadius: 12) {
-                            Image(systemName: "power")
-                                .font(.system(size: 15, weight: .bold))
-                                .foregroundStyle(YufengTheme.timestampAlert)
-                                .frame(maxWidth: .infinity, minHeight: 42)
-                        }
-                    }
-                    .accessibilityLabel("释放蓝牙")
-                }
+                compactTile(icon: "slider.horizontal.3", value: state.workMode, tint: YufengTheme.textPrimary)
             }
         }
         .padding(.horizontal, 14)
