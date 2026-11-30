@@ -26,7 +26,7 @@ struct YufengLiveActivityWidget: Widget {
             )
             let isAlert = context.isStale || context.state.connectionState == .disconnected
 
-            DynamicIsland {
+            return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(YufengFormatter.temperatureText(context.state.controllerTempC))

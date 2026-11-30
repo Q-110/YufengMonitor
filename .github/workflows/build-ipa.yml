@@ -51,7 +51,9 @@ jobs:
 
       - name: Build unsigned Release iOS app
         run: |
-          xcodebuild build \
+          set -o pipefail
+          mkdir -p build
+          if ! xcodebuild build \
             -project YufengMonitor.xcodeproj \
             -scheme YufengMonitor \
             -configuration Release \
@@ -62,7 +64,11 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             PROVISIONING_PROFILE_SPECIFIER="" \
-            DEVELOPMENT_TEAM=""
+            DEVELOPMENT_TEAM="" 2>&1 | tee build/xcodebuild.log; then
+            echo "=== XCODEBUILD ERRORS ==="
+            grep -n -C 2 -E "(: error:|fatal error:|BUILD FAILED)" build/xcodebuild.log || tail -n 80 build/xcodebuild.log
+            exit 1
+          fi
 
       - name: Package and inspect unsigned IPA
         run: |
