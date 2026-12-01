@@ -367,8 +367,6 @@ struct DashboardView: View {
             }
             if !isSelected, let savedConfig = controller.savedCustomConfig {
                 requestProtectedAction(.customConfig(savedConfig))
-            } else {
-                openCustomParametersEditor()
             }
         } label: {
             modeTileLabel(title: "自定义", icon: "slider.horizontal.3", isSelected: isSelected)
