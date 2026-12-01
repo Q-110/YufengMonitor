@@ -40,6 +40,7 @@ final class BLEFanManager: NSObject {
         static let cachedUpdatedAt = "yufeng.cachedUpdatedAt"
         static let autoConnectEnabled = "yufeng.autoConnectEnabled"
         static let emergencyOriginalConfig = "yufeng.emergencyOriginalConfig"
+        static let savedCustomConfig = "yufeng.savedCustomConfig"
     }
 
     static let restoreIdentifier = "com.yufengmonitor.central"
@@ -71,6 +72,7 @@ final class BLEFanManager: NSObject {
     private(set) var lastUpdatedAt: Date?
     private(set) var lockStatus: YufengLockAck?
     private(set) var emergencyOriginalConfig: YufengFanConfig?
+    private(set) var savedCustomConfig: YufengFanConfig?
     private(set) var isScanning = false
     private(set) var statusMessage = ""
 
@@ -178,10 +180,12 @@ final class BLEFanManager: NSObject {
         activePeripheral = nil
         lockStatus = nil
         emergencyOriginalConfig = nil
+        savedCustomConfig = nil
         UserDefaults.standard.removeObject(forKey: StorageKey.boundUUID)
         UserDefaults.standard.removeObject(forKey: StorageKey.boundName)
         UserDefaults.standard.removeObject(forKey: StorageKey.autoConnectEnabled)
         UserDefaults.standard.removeObject(forKey: StorageKey.emergencyOriginalConfig)
+        UserDefaults.standard.removeObject(forKey: StorageKey.savedCustomConfig)
         statusMessage = "已解除设备绑定"
         notifyStateChanged()
     }
@@ -205,6 +209,20 @@ final class BLEFanManager: NSObject {
             defaults.set(encoded, forKey: StorageKey.emergencyOriginalConfig)
         } else {
             defaults.removeObject(forKey: StorageKey.emergencyOriginalConfig)
+        }
+        notifyStateChanged()
+    }
+
+    /**
+     * 持久化或清除用户最近使用的自定义温控配置
+     */
+    func saveCustomConfig(_ config: YufengFanConfig?) {
+        savedCustomConfig = config
+        let defaults = UserDefaults.standard
+        if let config, let encoded = try? JSONEncoder().encode(config) {
+            defaults.set(encoded, forKey: StorageKey.savedCustomConfig)
+        } else {
+            defaults.removeObject(forKey: StorageKey.savedCustomConfig)
         }
         notifyStateChanged()
     }
@@ -308,6 +326,12 @@ final class BLEFanManager: NSObject {
            let config = try? JSONDecoder().decode(YufengFanConfig.self, from: savedEmergency) {
             emergencyOriginalConfig = config
         }
+        if let savedCustom = defaults.data(forKey: StorageKey.savedCustomConfig),
+           let config = try? JSONDecoder().decode(YufengFanConfig.self, from: savedCustom) {
+            savedCustomConfig = config
+        } else if let telemetry = latestTelemetry {
+            captureCustomConfigIfNeeded(from: telemetry)
+        }
         if boundPeripheralID != nil {
             // 升级兼容 已有绑定设备且未保存过该键时默认开启常驻自动连接
             if defaults.object(forKey: StorageKey.autoConnectEnabled) == nil {
@@ -331,6 +355,22 @@ final class BLEFanManager: NSObject {
             defaults.set(encoded, forKey: StorageKey.cachedTelemetry)
         }
         defaults.set(date, forKey: StorageKey.cachedUpdatedAt)
+    }
+
+    private func captureCustomConfigIfNeeded(from telemetry: YufengTelemetry) {
+        guard !isEmergencyStopActive else {
+            return
+        }
+        let candidate = YufengFanConfig(from: telemetry)
+        guard candidate.isCustomModeConfig,
+              candidate != .emergencyStop,
+              candidate != savedCustomConfig else {
+            return
+        }
+        savedCustomConfig = candidate
+        if let encoded = try? JSONEncoder().encode(candidate) {
+            UserDefaults.standard.set(encoded, forKey: StorageKey.savedCustomConfig)
+        }
     }
 
     private func resolveBoundPeripheral() -> CBPeripheral? {
@@ -628,6 +668,7 @@ extension BLEFanManager: CBPeripheralDelegate {
             latestTelemetry = telemetry
             lastUpdatedAt = now
             persistTelemetry(telemetry, at: now)
+            captureCustomConfigIfNeeded(from: telemetry)
             onTelemetryReceived?(telemetry, now)
             statusMessage = "实时监控中"
             notifyStateChanged()

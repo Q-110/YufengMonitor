@@ -278,4 +278,45 @@ final class YufengProtocolSpecTests: XCTestCase {
         }
         XCTAssertNil(YufengFanConfig.preset(.custom))
     }
+
+    func testFanConfigInferredPresetAndCustomFlag() {
+        XCTAssertEqual(YufengFanConfig.silent.inferredPresetMode, .silent)
+        XCTAssertFalse(YufengFanConfig.silent.isCustomModeConfig)
+
+        XCTAssertEqual(YufengFanConfig.balanced.inferredPresetMode, .balanced)
+        XCTAssertFalse(YufengFanConfig.balanced.isCustomModeConfig)
+
+        XCTAssertEqual(YufengFanConfig.performance.inferredPresetMode, .performance)
+        XCTAssertFalse(YufengFanConfig.performance.isCustomModeConfig)
+
+        XCTAssertEqual(YufengFanConfig.turbo.inferredPresetMode, .turbo)
+        XCTAssertFalse(YufengFanConfig.turbo.isCustomModeConfig)
+
+        XCTAssertEqual(YufengFanConfig.waterTurbo.inferredPresetMode, .waterTurbo)
+        XCTAssertFalse(YufengFanConfig.waterTurbo.isCustomModeConfig)
+
+        let customConfig = YufengFanConfig(
+            stopTempC: 32,
+            startTempC: 36,
+            fullTempC: 55,
+            warnTempC: 78,
+            initialPowerPercent: 30,
+            isForwardDirection: true,
+            controlMode: .tempControl
+        )
+        XCTAssertEqual(customConfig.inferredPresetMode, .custom)
+        XCTAssertTrue(customConfig.isCustomModeConfig)
+
+        let turboCustomTemps = YufengFanConfig(
+            stopTempC: 30,
+            startTempC: 34,
+            fullTempC: 52,
+            warnTempC: 80,
+            initialPowerPercent: 15,
+            isForwardDirection: true,
+            controlMode: .turbo
+        )
+        XCTAssertEqual(turboCustomTemps.inferredPresetMode, .turbo)
+        XCTAssertFalse(turboCustomTemps.isCustomModeConfig)
+    }
 }

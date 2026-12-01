@@ -27,6 +27,7 @@ final class MonitorController: ObservableObject {
     @Published private(set) var lastUpdatedAt: Date?
     @Published private(set) var lockStatus: YufengLockAck?
     @Published private(set) var isEmergencyStopActive = false
+    @Published private(set) var savedCustomConfig: YufengFanConfig?
     @Published private(set) var isScanning = false
     @Published private(set) var discoveredDevices: [DiscoveredFanDevice] = []
     @Published private(set) var isSendingCommand = false
@@ -129,7 +130,19 @@ final class MonitorController: ObservableObject {
      * 下发自定义温控参数
      */
     func applyCustomConfig(_ config: YufengFanConfig) async -> TuningCommandResult {
-        await sendConfigCommand(config, clearEmergency: true, successLabel: "参数已下发")
+        let targetMode = config.inferredPresetMode
+        let successLabel: String
+        if config.isCustomModeConfig {
+            successLabel = config == .emergencyStop ? "参数已下发" : "自定义已应用"
+        } else {
+            successLabel = "参数已下发（匹配\(targetMode.displayName)）"
+        }
+        let result = await sendConfigCommand(config, clearEmergency: true, successLabel: successLabel)
+        if case .success = result, config.isCustomModeConfig, config != .emergencyStop {
+            bleManager.saveCustomConfig(config)
+            syncFromBLE()
+        }
+        return result
     }
 
     /**
@@ -356,6 +369,7 @@ final class MonitorController: ObservableObject {
         lastUpdatedAt = bleManager.lastUpdatedAt
         lockStatus = bleManager.lockStatus
         isEmergencyStopActive = bleManager.isEmergencyStopActive
+        savedCustomConfig = bleManager.savedCustomConfig
         isScanning = bleManager.isScanning
     }
 }

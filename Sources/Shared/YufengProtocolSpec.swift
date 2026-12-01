@@ -171,6 +171,21 @@ public struct YufengFanConfig: Codable, Hashable, Sendable {
         self.controlMode = telemetry.controlMode
     }
 
+    public var inferredPresetMode: YufengPresetMode {
+        YufengProtocolSpec.inferPresetMode(
+            startTemp: startTempC,
+            fullTemp: fullTempC,
+            stopTemp: stopTempC,
+            initialPower: initialPowerPercent,
+            isForward: isForwardDirection,
+            controlMode: controlMode
+        )
+    }
+
+    public var isCustomModeConfig: Bool {
+        inferredPresetMode == .custom
+    }
+
     /**
      * 返回官方预设档位对应的写入配置
      */

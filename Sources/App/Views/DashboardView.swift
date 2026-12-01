@@ -16,6 +16,7 @@ struct DashboardView: View {
 
     @State private var draftConfig: YufengFanConfig = .balanced
     @State private var isCustomEditorPresented = false
+    @State private var didTriggerCustomLongPress = false
     @State private var customEditorErrorMessage: String?
     @State private var isUnlockAlertPresented = false
     @State private var isRenameAlertPresented = false
@@ -73,7 +74,9 @@ struct DashboardView: View {
         .sheet(isPresented: $controller.isDevicePickerPresented) {
             DevicePickerSheet(controller: controller)
         }
-        .sheet(isPresented: $isCustomEditorPresented) {
+        .sheet(isPresented: $isCustomEditorPresented, onDismiss: {
+            didTriggerCustomLongPress = false
+        }) {
             CustomParametersSheet(
                 draftConfig: $draftConfig,
                 isSending: controller.isSendingCommand,
@@ -256,18 +259,11 @@ struct DashboardView: View {
                             tint: YufengTheme.tempNormal
                         )
                     }
-                    HStack(spacing: 10) {
-                        metricTile(
-                            icon: "bolt.fill",
-                            value: controller.latestTelemetry.map { "\($0.initialPowerPercent)%" } ?? "",
-                            tint: YufengTheme.tempLow
-                        )
-                        metricTile(
-                            icon: (controller.latestTelemetry?.isForwardDirection ?? true) ? "arrow.clockwise" : "arrow.counterclockwise",
-                            value: controller.latestTelemetry.map { $0.isForwardDirection ? "正向" : "反向" } ?? "",
-                            tint: YufengTheme.textPrimary
-                        )
-                    }
+                    metricTile(
+                        icon: "bolt.fill",
+                        value: controller.latestTelemetry.map { "\($0.initialPowerPercent)%" } ?? "",
+                        tint: YufengTheme.tempLow
+                    )
                 }
                 .frame(maxWidth: .infinity)
             }
@@ -342,22 +338,11 @@ struct DashboardView: View {
     private var workModeSection: some View {
         LiquidGlassTile(cornerRadius: 20) {
             HStack(spacing: 10) {
-                VStack(spacing: 10) {
-                    presetModeButton(.silent, title: "静音", icon: "speaker.slash.fill")
-                    presetModeButton(.performance, title: "暴力", icon: "flame.fill")
-                }
-                .frame(maxWidth: .infinity)
-
-                VStack(spacing: 10) {
-                    presetModeButton(.balanced, title: "均衡", icon: "gauge.medium")
-                    presetModeButton(.turbo, title: "转把", icon: "speedometer")
-                }
-                .frame(maxWidth: .infinity)
-
+                presetModeButton(.silent, title: "静音", icon: "speaker.slash.fill")
+                presetModeButton(.balanced, title: "均衡", icon: "gauge.medium")
+                presetModeButton(.performance, title: "暴力", icon: "flame.fill")
                 customModeButton
-                    .frame(maxWidth: .infinity)
             }
-            .fixedSize(horizontal: false, vertical: true)
             .padding(14)
         }
     }
@@ -367,53 +352,57 @@ struct DashboardView: View {
         return Button {
             requestProtectedAction(.preset(mode))
         } label: {
-            HStack(spacing: 6) {
-                Image(systemName: icon)
-                    .font(.system(size: 13, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 14, weight: .semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-            .foregroundStyle(isSelected ? YufengTheme.backgroundBottom : YufengTheme.textPrimary)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
-            .padding(.horizontal, 6)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(isSelected ? YufengTheme.tempLow : Color.white.opacity(0.06))
-            )
+            modeTileLabel(title: title, icon: icon, isSelected: isSelected)
         }
         .buttonStyle(.plain)
         .disabled(controller.isSendingCommand)
     }
 
     private var customModeButton: some View {
-        let currentMode = controller.latestTelemetry?.presetMode
-        let isSelected = currentMode == .custom || currentMode == .waterTurbo
+        let isSelected = controller.latestTelemetry?.presetMode == .custom
         return Button {
-            syncDraftFromTelemetry()
-            customEditorErrorMessage = nil
-            isCustomEditorPresented = true
-        } label: {
-            VStack(spacing: 6) {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 16, weight: .semibold))
-                Text("自定义")
-                    .font(.system(size: 14, weight: .semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+            if didTriggerCustomLongPress {
+                didTriggerCustomLongPress = false
+                return
             }
-            .foregroundStyle(isSelected ? YufengTheme.backgroundBottom : YufengTheme.textPrimary)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(.horizontal, 6)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(isSelected ? YufengTheme.tempLow : Color.white.opacity(0.06))
-            )
+            if !isSelected, let savedConfig = controller.savedCustomConfig {
+                requestProtectedAction(.customConfig(savedConfig))
+            } else {
+                openCustomParametersEditor()
+            }
+        } label: {
+            modeTileLabel(title: "自定义", icon: "slider.horizontal.3", isSelected: isSelected)
         }
         .buttonStyle(.plain)
+        .simultaneousGesture(
+            LongPressGesture(minimumDuration: 0.45).onEnded { _ in
+                guard !controller.isSendingCommand else {
+                    return
+                }
+                didTriggerCustomLongPress = true
+                openCustomParametersEditor()
+            }
+        )
         .disabled(controller.isSendingCommand)
+    }
+
+    private func modeTileLabel(title: String, icon: String, isSelected: Bool) -> some View {
+        VStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(.system(size: 16, weight: .semibold))
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .foregroundStyle(isSelected ? YufengTheme.backgroundBottom : YufengTheme.textPrimary)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 12)
+        .padding(.horizontal, 4)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(isSelected ? YufengTheme.tempLow : Color.white.opacity(0.06))
+        )
     }
 
     private func thresholdPill(label: String, value: String) -> some View {
@@ -452,14 +441,30 @@ struct DashboardView: View {
         return YufengFormatter.timestampText(lastUpdatedAt)
     }
 
-    private func syncDraftFromTelemetry() {
-        if let telemetry = controller.latestTelemetry {
-            draftConfig = YufengFanConfig(from: telemetry)
+    private func openCustomParametersEditor() {
+        var nextConfig: YufengFanConfig
+        if let telemetry = controller.latestTelemetry,
+           telemetry.presetMode == .custom,
+           !controller.isEmergencyStopActive {
+            nextConfig = YufengFanConfig(from: telemetry)
+        } else if let savedConfig = controller.savedCustomConfig {
+            nextConfig = savedConfig
+        } else if let telemetry = controller.latestTelemetry {
+            nextConfig = YufengFanConfig(from: telemetry)
+        } else {
+            nextConfig = .balanced
         }
+        nextConfig.controlMode = .tempControl
+        nextConfig.isForwardDirection = true
+        draftConfig = nextConfig
+        customEditorErrorMessage = nil
+        isCustomEditorPresented = true
     }
 
     private func submitCustomConfigFromEditor() {
-        let config = draftConfig
+        var config = draftConfig
+        config.controlMode = .tempControl
+        config.isForwardDirection = true
         if controller.isDeviceLocked {
             dismissCustomEditorAndRequestUnlock(for: .customConfig(config))
             return
@@ -507,9 +512,6 @@ struct DashboardView: View {
         case .preset(let preset):
             Task {
                 let result = await controller.applyPreset(preset)
-                if case .success = result, let presetConfig = YufengFanConfig.preset(preset) {
-                    draftConfig = presetConfig
-                }
                 handleCommandResult(result, retryAction: action)
             }
         case .customConfig(let config):
