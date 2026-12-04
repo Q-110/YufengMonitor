@@ -66,51 +66,48 @@ struct CustomParametersSheet: View {
 
     var body: some View {
         NavigationStack {
-            ZStack {
-                YufengTheme.backgroundGradient
-                    .ignoresSafeArea()
-
-                ScrollView(showsIndicators: false) {
-                    VStack(spacing: 16) {
-                        LiquidGlassTile(cornerRadius: 20) {
-                            VStack(alignment: .leading, spacing: 14) {
-                                ForEach(ParameterField.allCases, id: \.self) { field in
-                                    parameterInputRow(for: field)
-                                }
-
-                                if let errorMessage {
-                                    Text(errorMessage)
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundStyle(YufengTheme.timestampAlert)
-                                }
-
-                                Button {
-                                    commitAllFields()
-                                    focusedField = nil
-                                    onApply()
-                                } label: {
-                                    Text("应用参数")
-                                        .font(.system(size: 15, weight: .bold))
-                                        .foregroundStyle(YufengTheme.backgroundBottom)
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 13)
-                                        .background(
-                                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                                .fill(YufengTheme.tempLow)
-                                        )
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(isSending)
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(spacing: 0) {
+                        ForEach(ParameterField.allCases, id: \.self) { field in
+                            if field != .stopTemp {
+                                Divider()
                             }
-                            .padding(16)
+                            parameterInputRow(for: field)
                         }
                     }
-                    .padding(.horizontal, 18)
-                    .padding(.top, 14)
-                    .padding(.bottom, 28)
+                    .padding(.horizontal, 14)
+                    .background(Color(.secondarySystemGroupedBackground))
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+                    if let errorMessage {
+                        Text(errorMessage)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.red)
+                            .padding(.horizontal, 4)
+                    }
+
+                    Button {
+                        commitAllFields()
+                        focusedField = nil
+                        onApply()
+                    } label: {
+                        Text("应用参数")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity, minHeight: 50)
+                            .background(Color.blue)
+                            .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isSending)
                 }
-                .scrollDismissesKeyboard(.interactively)
+                .padding(.horizontal, 16)
+                .padding(.top, 20)
+                .padding(.bottom, 28)
             }
+            .scrollDismissesKeyboard(.interactively)
+            .background(Color(.systemGroupedBackground))
             .navigationTitle("自定义参数")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -137,15 +134,13 @@ struct CustomParametersSheet: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
     }
 
     private func parameterInputRow(for field: ParameterField) -> some View {
-        let isFocused = focusedField == field
-        return HStack(spacing: 10) {
+        HStack(spacing: 10) {
             Text(field.title)
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(YufengTheme.textPrimary)
+                .font(.system(size: 14))
+                .foregroundStyle(.primary)
 
             Spacer(minLength: 8)
 
@@ -153,30 +148,19 @@ struct CustomParametersSheet: View {
                 TextField("", text: textBinding(for: field))
                     .keyboardType(.numberPad)
                     .multilineTextAlignment(.trailing)
-                    .font(.system(size: 15, weight: .bold, design: .rounded))
-                    .foregroundStyle(YufengTheme.tempLow)
+                    .font(.system(size: 17, weight: .medium, design: .rounded))
+                    .foregroundStyle(.blue)
                     .monospacedDigit()
                     .focused($focusedField, equals: field)
                     .accessibilityLabel(field.title)
                     .frame(width: 40)
 
                 Text(field.unit)
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    .foregroundStyle(YufengTheme.textSecondary)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color.white.opacity(isFocused ? 0.14 : 0.07))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(
-                        isFocused ? YufengTheme.tempLow.opacity(0.85) : Color.white.opacity(0.10),
-                        lineWidth: 1
-                    )
-            )
+            .padding(.horizontal, 4)
+            .padding(.vertical, 8)
             .contentShape(Rectangle())
             .onTapGesture {
                 focusedField = field
@@ -189,6 +173,7 @@ struct CustomParametersSheet: View {
             )
             .labelsHidden()
         }
+        .frame(minHeight: 73)
     }
 
     private func textBinding(for field: ParameterField) -> Binding<String> {

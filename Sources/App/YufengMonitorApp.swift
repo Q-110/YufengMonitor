@@ -15,7 +15,7 @@ struct YufengMonitorApp: App {
     var body: some Scene {
         WindowGroup {
             DashboardView(controller: controller)
-                .preferredColorScheme(.dark)
+                .tint(.blue)
                 .onOpenURL { incomingURL in
                     controller.handleIncomingURL(incomingURL)
                 }

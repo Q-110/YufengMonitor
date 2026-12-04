@@ -1,7 +1,7 @@
 import SwiftUI
 
 /**
- * 誉风监控主面板 延续深蓝液态玻璃布局风格
+ * 誉风监控主面板 使用温度优先的原生分组卡片布局
  */
 struct DashboardView: View {
     private enum PendingProtectedAction {
@@ -41,38 +41,49 @@ struct DashboardView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            YufengTheme.backgroundGradient
-                .ignoresSafeArea()
+        NavigationStack {
+            ZStack(alignment: .bottom) {
+                Color(.systemGroupedBackground)
+                    .ignoresSafeArea()
 
-            ScrollView(showsIndicators: false) {
-                VStack(spacing: 16) {
-                    deviceHeaderBar
-                    workModeSection
-                    heroGlassCard
-                    fanChannelsCard
-                }
-                .padding(.horizontal, 18)
-                .padding(.top, 16)
-                .padding(.bottom, 28)
-            }
-
-            if let feedbackMessage {
-                Text(feedbackMessage)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color.white)
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 16) {
+                        deviceHeaderBar
+                        temperatureOverviewCard
+                        workModeSection
+                        fanChannelsCard
+                        temperatureThresholdsSection
+                    }
                     .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(
-                        Capsule()
-                            .fill(feedbackIsError ? YufengTheme.tempHigh.opacity(0.92) : YufengTheme.tempNormal.opacity(0.92))
-                    )
-                    .padding(.bottom, 18)
-                    .transition(.opacity)
+                    .padding(.top, 12)
+                    .padding(.bottom, 24)
+                }
+
+                if let feedbackMessage {
+                    Text(feedbackMessage)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(
+                            Capsule()
+                                .fill(feedbackIsError ? Color.red : Color.green)
+                        )
+                        .padding(.bottom, 18)
+                        .transition(.opacity)
+                }
+            }
+            .navigationTitle("誉风监控")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    deviceManagementMenu
+                }
             }
         }
         .sheet(isPresented: $controller.isDevicePickerPresented) {
             DevicePickerSheet(controller: controller)
+                .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $isCustomEditorPresented, onDismiss: {
             didTriggerCustomLongPress = false
@@ -85,6 +96,7 @@ struct DashboardView: View {
                     submitCustomConfigFromEditor()
                 }
             )
+            .presentationDragIndicator(.visible)
         }
         .alert("解锁设备", isPresented: $isUnlockAlertPresented) {
             TextField("1-50000", text: $unlockPasswordInput)
@@ -120,231 +132,292 @@ struct DashboardView: View {
     }
 
     private var deviceHeaderBar: some View {
-        HStack(spacing: 12) {
-            Button {
-                controller.isDevicePickerPresented = true
-            } label: {
-                LiquidGlassTile(cornerRadius: 14) {
-                    HStack(spacing: 8) {
+        Button {
+            controller.isDevicePickerPresented = true
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "fanblades.fill")
+                    .font(.system(size: 22, weight: .medium))
+                    .foregroundStyle(.blue)
+                    .frame(width: 40, height: 40)
+                    .background(Color.blue.opacity(0.10))
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(controller.boundDeviceName ?? "选择设备")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+
+                    HStack(spacing: 5) {
                         Circle()
                             .fill(statusDotColor)
-                            .frame(width: 8, height: 8)
-                        if let boundName = controller.boundDeviceName {
-                            Text(boundName)
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(YufengTheme.textPrimary)
-                                .lineLimit(1)
-                        } else {
-                            Image(systemName: "plus")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(YufengTheme.textPrimary)
-                        }
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(YufengTheme.textSecondary)
+                            .frame(width: 6, height: 6)
+                        Text(controller.connectionState.displayLabel)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
                 }
+
+                Spacer(minLength: 8)
+
+                Text(timestampDisplay)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(isAlertTimestamp ? Color.orange : Color.secondary)
+                    .lineLimit(1)
+
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(controller.boundDeviceName ?? "选择设备")
-
-            Spacer()
-
-            HStack(spacing: 8) {
-                LiquidGlassTile(cornerRadius: 14) {
-                    Text(controller.connectionState.displayLabel)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(statusDotColor)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
-                }
-
-                Menu {
-                    if controller.isEmergencyStopActive {
-                        Button {
-                            requestProtectedAction(.emergencyStop)
-                        } label: {
-                            Label("恢复设置", systemImage: "arrow.uturn.backward.circle")
-                        }
-                        .disabled(controller.isSendingCommand)
-                    } else {
-                        Button(role: .destructive) {
-                            requestProtectedAction(.emergencyStop)
-                        } label: {
-                            Label("一键关停", systemImage: "stop.circle")
-                        }
-                        .disabled(controller.isSendingCommand)
-                    }
-
-                    Button {
-                        requestProtectedAction(.rename)
-                    } label: {
-                        Label("修改名称", systemImage: "pencil")
-                    }
-                    .disabled(controller.isSendingCommand)
-
-                    Button {
-                        requestProtectedAction(.setPassword)
-                    } label: {
-                        Label("设置密码", systemImage: "lock")
-                    }
-                    .disabled(controller.isSendingCommand)
-
-                    Divider()
-
-                    if controller.isAutoConnectEnabled {
-                        Button(role: .destructive) {
-                            controller.releaseBluetooth()
-                            showFeedback("已断开蓝牙", isError: false)
-                        } label: {
-                            Label("断开蓝牙", systemImage: "power")
-                        }
-                    } else {
-                        Button {
-                            controller.enableAutoConnect()
-                            showFeedback("已恢复连接", isError: false)
-                        } label: {
-                            Label("重新连接", systemImage: "antenna.radiowaves.left.and.right")
-                        }
-                    }
-                } label: {
-                    LiquidGlassTile(cornerRadius: 14) {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(YufengTheme.textPrimary)
-                            .frame(minWidth: 18, minHeight: 16)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 10)
-                    }
-                }
-                .accessibilityLabel("设备管理")
-            }
+            .padding(14)
+            .background(Color(.secondarySystemGroupedBackground))
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel(controller.boundDeviceName ?? "选择设备")
     }
 
-    private var heroGlassCard: some View {
-        LiquidGlassTile(cornerRadius: 24) {
-            HStack(spacing: 14) {
-                VStack(spacing: 10) {
-                    TemperatureGaugeRing(
-                        tempC: controller.latestTelemetry?.controllerTempC,
-                        warnTempC: controller.latestTelemetry?.warnTempC ?? 75,
-                        subtitle: nil,
-                        diameter: 126,
-                        lineWidth: 11
+    private var deviceManagementMenu: some View {
+        Menu {
+            if controller.isEmergencyStopActive {
+                Button {
+                    requestProtectedAction(.emergencyStop)
+                } label: {
+                    Label("恢复设置", systemImage: "arrow.uturn.backward.circle")
+                }
+                .disabled(controller.isSendingCommand)
+            } else {
+                Button(role: .destructive) {
+                    requestProtectedAction(.emergencyStop)
+                } label: {
+                    Label("一键关停", systemImage: "stop.circle")
+                }
+                .disabled(controller.isSendingCommand)
+            }
+
+            Button {
+                requestProtectedAction(.rename)
+            } label: {
+                Label("修改名称", systemImage: "pencil")
+            }
+            .disabled(controller.isSendingCommand)
+
+            Button {
+                requestProtectedAction(.setPassword)
+            } label: {
+                Label("设置密码", systemImage: "lock")
+            }
+            .disabled(controller.isSendingCommand)
+
+            Divider()
+
+            if controller.isAutoConnectEnabled {
+                Button(role: .destructive) {
+                    controller.releaseBluetooth()
+                    showFeedback("已断开蓝牙", isError: false)
+                } label: {
+                    Label("断开蓝牙", systemImage: "power")
+                }
+            } else {
+                Button {
+                    controller.enableAutoConnect()
+                    showFeedback("已恢复连接", isError: false)
+                } label: {
+                    Label("重新连接", systemImage: "antenna.radiowaves.left.and.right")
+                }
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .font(.system(size: 22))
+        }
+        .accessibilityLabel("设备管理")
+    }
+
+    private var temperatureOverviewCard: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("控制器温度")
+                    .font(.subheadline)
+                Spacer()
+                Image(systemName: "thermometer.medium")
+                    .font(.system(size: 18))
+            }
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 16)
+            .padding(.top, 16)
+
+            ZStack {
+                Circle()
+                    .stroke(Color(.tertiarySystemFill), lineWidth: 10)
+                Circle()
+                    .trim(from: 0, to: YufengTheme.temperatureProgress(tempC: controller.latestTelemetry?.controllerTempC))
+                    .stroke(
+                        temperatureTint,
+                        style: StrokeStyle(lineWidth: 10, lineCap: .round)
                     )
-                    Text(timestampDisplay)
-                        .font(.system(size: 16, weight: .semibold, design: .rounded))
-                        .foregroundStyle(
-                            isAlertTimestamp ? YufengTheme.timestampAlert : YufengTheme.timestampNormal
-                        )
+                    .rotationEffect(.degrees(-90))
+
+                VStack(spacing: 4) {
+                    Text(controller.latestTelemetry.map { String(format: "%.1f", $0.controllerTempC) } ?? "")
+                        .font(.system(size: 38, weight: .semibold, design: .rounded))
+                        .foregroundStyle(temperatureTint)
                         .monospacedDigit()
                         .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .frame(minHeight: 44)
+                    Text(controller.latestTelemetry == nil ? "" : "°C")
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(.secondary)
                         .frame(minHeight: 20)
                 }
-                .frame(maxWidth: .infinity)
-
-                VStack(spacing: 10) {
-                    HStack(spacing: 10) {
-                        metricTile(
-                            icon: "wind",
-                            value: controller.latestTelemetry.map { "\($0.fanDutyPercent)%" } ?? "",
-                            tint: YufengTheme.tempLow
-                        )
-                        metricTile(
-                            icon: "fanblades.fill",
-                            value: controller.latestTelemetry.map { YufengFormatter.rpmText($0.peakFanRpm) } ?? "",
-                            tint: YufengTheme.tempNormal
-                        )
-                    }
-                    metricTile(
-                        icon: "bolt.fill",
-                        value: controller.latestTelemetry.map { "\($0.initialPowerPercent)%" } ?? "",
-                        tint: YufengTheme.tempLow
-                    )
-                }
-                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 14)
             }
-            .padding(18)
+            .frame(width: 132, height: 132)
+            .padding(.vertical, 14)
+
+            Divider()
+                .padding(.horizontal, 16)
+
+            HStack(spacing: 0) {
+                metricReading(
+                    title: "风速",
+                    value: controller.latestTelemetry.map { "\($0.fanDutyPercent)" } ?? "",
+                    unit: "%"
+                )
+                Divider()
+                    .frame(height: 36)
+                metricReading(
+                    title: "最高转速",
+                    value: controller.latestTelemetry.map { YufengFormatter.rpmText($0.peakFanRpm) } ?? "",
+                    unit: "RPM"
+                )
+                Divider()
+                    .frame(height: 36)
+                metricReading(
+                    title: "初始输出",
+                    value: controller.latestTelemetry.map { "\($0.initialPowerPercent)" } ?? "",
+                    unit: "%"
+                )
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 14)
         }
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
-    private func metricTile(icon: String, value: String, tint: Color) -> some View {
-        LiquidGlassTile(cornerRadius: 16) {
-            VStack(spacing: 6) {
-                Image(systemName: icon)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(tint)
+    private func metricReading(title: String, value: String, unit: String) -> some View {
+        VStack(spacing: 8) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text(value)
-                    .font(.system(size: 17, weight: .bold, design: .rounded))
-                    .foregroundStyle(YufengTheme.textPrimary)
+                    .font(.system(size: 24, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.primary)
                     .monospacedDigit()
                     .minimumScaleFactor(0.75)
                     .lineLimit(1)
+                if !value.isEmpty {
+                    Text(unit)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
             }
-            .frame(maxWidth: .infinity, minHeight: 68)
-            .padding(.horizontal, 6)
+            .frame(minHeight: 29)
         }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 4)
     }
 
     private var fanChannelsCard: some View {
         let rpms = controller.latestTelemetry?.fanRpms ?? [0, 0, 0]
         let hasTelemetry = controller.latestTelemetry != nil
-        return LiquidGlassTile(cornerRadius: 20) {
-            VStack(spacing: 12) {
-                HStack(spacing: 10) {
-                    ForEach(0..<visibleFanChannelCount, id: \.self) { index in
-                        let rpmValue = index < rpms.count ? rpms[index] : 0
-                        VStack(spacing: 4) {
-                            Text("风扇 \(index + 1)")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(YufengTheme.textSecondary)
-                            Text(hasTelemetry ? "\(rpmValue)" : "")
-                                .font(.system(size: 17, weight: .bold, design: .rounded))
-                                .foregroundStyle(YufengTheme.textPrimary)
-                                .monospacedDigit()
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.75)
-                                .frame(minHeight: 22)
-                            Text(hasTelemetry ? "RPM" : "")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(YufengTheme.textSecondary.opacity(0.8))
-                                .frame(minHeight: 13)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .background(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(Color.white.opacity(0.05))
-                        )
-                    }
-                }
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("风扇转速")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 4)
 
-                if let telemetry = controller.latestTelemetry {
-                    HStack(spacing: 8) {
-                        thresholdPill(label: "停", value: "\(telemetry.stopTempC)°")
-                        thresholdPill(label: "启", value: "\(telemetry.startTempC)°")
-                        thresholdPill(label: "全", value: "\(telemetry.fullTempC)°")
-                        thresholdPill(label: "警", value: "\(telemetry.warnTempC)°")
+            HStack(spacing: 0) {
+                ForEach(0..<visibleFanChannelCount, id: \.self) { index in
+                    let rpmValue = index < rpms.count ? rpms[index] : 0
+                    if index > 0 {
+                        Divider()
+                            .frame(height: 54)
                     }
+                    VStack(spacing: 7) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "fanblades.fill")
+                                .foregroundStyle(.blue)
+                            Text("风扇 \(index + 1)")
+                                .foregroundStyle(.secondary)
+                        }
+                        .font(.caption)
+
+                        Text(hasTelemetry ? "\(rpmValue)" : "")
+                            .font(.system(size: 27, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.primary)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            .frame(minHeight: 32)
+                        Text(hasTelemetry ? "RPM" : "")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(minHeight: 13)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 8)
                 }
             }
-            .padding(14)
+            .padding(.vertical, 14)
+            .background(Color(.secondarySystemGroupedBackground))
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+    }
+
+    @ViewBuilder
+    private var temperatureThresholdsSection: some View {
+        if let telemetry = controller.latestTelemetry {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("温控阈值")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 4)
+
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                        thresholdReading(title: "停止温度", value: "\(telemetry.stopTempC)°")
+                        Divider()
+                            .frame(height: 24)
+                        thresholdReading(title: "启动温度", value: "\(telemetry.startTempC)°")
+                    }
+                    Divider()
+                    HStack(spacing: 0) {
+                        thresholdReading(title: "全速温度", value: "\(telemetry.fullTempC)°")
+                        Divider()
+                            .frame(height: 24)
+                        thresholdReading(title: "报警温度", value: "\(telemetry.warnTempC)°", tint: .orange)
+                    }
+                }
+                .background(Color(.secondarySystemGroupedBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
         }
     }
 
     private var workModeSection: some View {
-        LiquidGlassTile(cornerRadius: 20) {
-            HStack(spacing: 10) {
-                presetModeButton(.silent, title: "静音", icon: "speaker.slash.fill")
-                presetModeButton(.balanced, title: "均衡", icon: "gauge.medium")
-                presetModeButton(.performance, title: "暴力", icon: "flame.fill")
-                customModeButton
-            }
-            .padding(14)
+        HStack(spacing: 3) {
+            presetModeButton(.silent, title: "静音", icon: "speaker.slash.fill")
+            presetModeButton(.balanced, title: "均衡", icon: "gauge.medium")
+            presetModeButton(.performance, title: "暴力", icon: "flame.fill")
+            customModeButton
         }
+        .padding(5)
+        .background(Color(.tertiarySystemFill))
+        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
     }
 
     private func presetModeButton(_ mode: YufengPresetMode, title: String, icon: String) -> some View {
@@ -385,50 +458,66 @@ struct DashboardView: View {
     }
 
     private func modeTileLabel(title: String, icon: String, isSelected: Bool) -> some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 7) {
             Image(systemName: icon)
-                .font(.system(size: 16, weight: .semibold))
+                .font(.system(size: 18, weight: .medium))
             Text(title)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 12, weight: .medium))
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
         }
-        .foregroundStyle(isSelected ? YufengTheme.backgroundBottom : YufengTheme.textPrimary)
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 12)
+        .foregroundStyle(isSelected ? Color.blue : Color.secondary)
+        .frame(maxWidth: .infinity, minHeight: 62)
         .padding(.horizontal, 4)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(isSelected ? YufengTheme.tempLow : Color.white.opacity(0.06))
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(isSelected ? Color(.secondarySystemGroupedBackground) : Color.clear)
         )
     }
 
-    private func thresholdPill(label: String, value: String) -> some View {
-        HStack(spacing: 4) {
-            Text(label)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(YufengTheme.textSecondary)
+    private func thresholdReading(title: String, value: String, tint: Color = .primary) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 2)
             Text(value)
-                .font(.system(size: 13, weight: .bold, design: .rounded))
-                .foregroundStyle(YufengTheme.textPrimary)
+                .font(.system(size: 17, weight: .semibold, design: .rounded))
+                .foregroundStyle(tint)
                 .monospacedDigit()
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 6)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.white.opacity(0.05))
-        )
+        .frame(maxWidth: .infinity, minHeight: 55)
+        .padding(.horizontal, 12)
+    }
+
+    private var temperatureTint: Color {
+        switch YufengTheme.temperatureColor(
+            tempC: controller.latestTelemetry?.controllerTempC,
+            warnTempC: controller.latestTelemetry?.warnTempC ?? 75
+        ) {
+        case YufengTheme.tempLow:
+            return .blue
+        case YufengTheme.tempNormal:
+            return .green
+        case YufengTheme.tempWarm:
+            return .orange
+        case YufengTheme.tempHigh:
+            return .red
+        default:
+            return .secondary
+        }
     }
 
     private var statusDotColor: Color {
         switch controller.connectionState {
         case .connected:
-            return YufengTheme.tempNormal
+            return .green
         case .waiting:
-            return YufengTheme.tempLow
+            return .blue
         case .disconnected:
-            return YufengTheme.timestampAlert
+            return .orange
         }
     }
 

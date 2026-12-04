@@ -10,7 +10,7 @@ struct DevicePickerSheet: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                YufengTheme.backgroundGradient
+                Color(.systemGroupedBackground)
                     .ignoresSafeArea()
 
                 List {
@@ -18,14 +18,14 @@ struct DevicePickerSheet: View {
                         Section("当前绑定") {
                             HStack {
                                 Text(boundName)
-                                    .foregroundStyle(YufengTheme.textPrimary)
+                                    .foregroundStyle(.primary)
                                 Spacer()
                                 Button("解绑", role: .destructive) {
                                     controller.unbindDevice()
                                 }
                                 .font(.subheadline)
                             }
-                            .listRowBackground(YufengTheme.glassFill)
+                            .listRowBackground(Color(.secondarySystemGroupedBackground))
                         }
                     }
 
@@ -36,21 +36,27 @@ struct DevicePickerSheet: View {
                             } label: {
                                 HStack(spacing: 12) {
                                     Image(systemName: device.isPreferred ? "fanblades.fill" : "antenna.radiowaves.left.and.right")
-                                        .foregroundStyle(device.isPreferred ? YufengTheme.tempNormal : YufengTheme.textSecondary)
+                                        .font(.system(size: 20, weight: .medium))
+                                        .foregroundStyle(device.isPreferred ? Color.blue : Color.secondary)
+                                        .frame(width: 34, height: 34)
+                                        .background(Color(.tertiarySystemFill))
+                                        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                                     Text(device.name)
                                         .font(.system(size: 15, weight: .semibold))
-                                        .foregroundStyle(YufengTheme.textPrimary)
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
                                     Spacer()
                                     Text("\(device.rssi) dBm")
                                         .font(.caption.monospacedDigit())
-                                        .foregroundStyle(YufengTheme.textSecondary)
+                                        .foregroundStyle(.secondary)
                                 }
                                 .padding(.vertical, 4)
                             }
-                            .listRowBackground(YufengTheme.glassFill)
+                            .listRowBackground(Color(.secondarySystemGroupedBackground))
                         }
                     }
                 }
+                .listStyle(.insetGrouped)
                 .scrollContentBackground(.hidden)
             }
             .navigationTitle("选择设备")
@@ -78,6 +84,5 @@ struct DevicePickerSheet: View {
                 controller.stopDeviceScan()
             }
         }
-        .preferredColorScheme(.dark)
     }
 }
